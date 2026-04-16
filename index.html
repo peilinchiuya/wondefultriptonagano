@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>吉伊卡哇行程 App</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes pop { 0% { transform: scale(0.95); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+        @keyframes shake { 0%, 100% { transform: rotate(0deg); } 25% { transform: rotate(-5deg); } 75% { transform: rotate(5deg); } }
+        .ease-spring { transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1.5); }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        .animate-fadeIn { animation: fadeIn 0.3s ease-out forwards; }
+        .animate-pop { animation: pop 0.3s ease-out forwards; }
+        .animate-shake { animation: shake 0.3s ease-in-out infinite; }
+        
+        input, textarea { font-size: 16px !important; }
+        .polaroid-card { box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06); }
+        
+        /* ✨ 玻璃透視質感與浮水印頂層魔法 ✨ */
+        .glass-card { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.6); }
+        .watermark { position: absolute; pointer-events: none; user-select: none; mix-blend-mode: multiply; z-index: 20; opacity: 0.18; }
+
+        /* ✨ 列印模式魔法 (隱藏 App 介面，顯示小書) ✨ */
+        @media print {
+            body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            #app-container { display: none !important; }
+            #print-container { display: block !important; }
+            .page-break { page-break-before: always; }
+        }
+    </style>
+</head>
+<body class="bg-[#FFF4F7] text-[#5D4A45] font-sans selection:bg-[#FF82AB] selection:text-white">
+
+    <script>
+        window.showToast = (msg) => {
+            const toast = document.createElement('div');
+            toast.className = 'fixed top-10 left-1/2 -translate-x-1/2 bg-gray-800/90 backdrop-blur-md text-white px-6 py-3 rounded-full shadow-2xl z-[9999] font-bold text-sm animate-pop border border-gray-700 whitespace-nowrap';
+            toast.innerText = msg;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        };
+    </script>
+
+    <!-- 📱 App 介面 -->
+    <div id="app-container" class="max-w-[480px] mx-auto min-h-screen relative overflow-x-hidden pb-40 print:hidden">
+        
+        <!-- 🌸 背景 -->
+        <div class="fixed inset-0 pointer-events-none z-0 overflow-hidden max-w-[480px] mx-auto">
+            <div class="absolute top-[-10%] left-[-10%] w-[300px] h-[300px] bg-pink-200/30 rounded-full blur-3xl"></div>
+            <div class="absolute top-[30%] right-[-20%] w-[400px] h-[400px] bg-blue-100/30 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-[10%] left-[20%] w-[350px] h-[350px] bg-purple-100/20 rounded-full blur-3xl"></div>
+            <div class="absolute inset-0 opacity-[0.15]" style="background-image: radial-gradient(#FFB6C1 1px, transparent 1px); background-size: 30px 30px;"></div>
+        </div>
+
+        <header class="h-[220px] relative overflow-hidden shadow-sm z-10 rounded-b-[2.5rem] bg-white" id="app-header"></header>
+        <main class="relative z-10" id="main-content"></main>
+        <nav class="fixed bottom-0 left-0 right-0 max-w-[480px] mx-auto bg-white/90 backdrop-blur-xl border-t border-white shadow-[0_-10px_20px_rgba(255,209,220,0.2)] flex justify-between items-center pt-3 pb-8 px-2 z-40 rounded-t-[2.5rem]" id="bottom-nav"></nav>
+        <div id="modal-root" class="relative z-50"></div>
+    </div>
+
+    <!-- 📖 列印用小書介面 (平常隱藏) -->
+    <div id="print-container" class="hidden print:block w-full max-w-[800px] mx-auto bg-white p-8 text-gray-800"></div>
+
+    <!-- 💡 Firebase SDK 與主程式 -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { initializeFirestore, memoryLocalCache, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const MY_OWN_FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAkDvt_qZ1DBhB8F65YH9pdAluIFLhd0bg",
+            authDomain: "chiikawa-app-2026.firebaseapp.com",
+            projectId: "chiikawa-app-2026",
+            storageBucket: "chiikawa-app-2026.firebasestorage.app",
+            messagingSenderId: "661407475114",
+            appId: "1:661407475114:web:48e92cd3c1c5f260a837d3"
+        };
+
+        const bannerUrl = 'https://duk.tw/B9tOyb.jpg';
+        const exchangeIcon = 'https://duk.tw/lmBJQC.png'; 
+        const moneyGoneIcon = 'https://duk.tw/eLcMBf.png'; 
+        
+        const watermarks = {
+            prep: 'https://duk.tw/plxkpb.png',
+            wish: 'https://duk.tw/FcNUPD.png',
+            account: 'https://duk.tw/rH7QsK.png',
+            tool: 'https://duk.tw/2qFNeK.png'
+        };
+
+        const dayIcons = [
+            'https://duk.tw/n0koZ4.png', 'https://duk.tw/YFP4wK.png', 'https://duk.tw/RqPX58.png',
+            'https://duk.tw/JZvQae.png', 'https://duk.tw/IKMBF0.png', 'https://duk.tw/WAx8MY.png',
+            'https://duk.tw/UlWOUT.png', 'https://duk.tw/Gtflqm.png', 'https://duk.tw/IkzH8c.png',
+            'https://duk.tw/ZVBd0X.png'
+        ];
+
+        const CustomIcons = {
+            Calculator: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6"><rect width="16" height="20" x="4" y="2" rx="2" /><line x1="8" x2="16" y1="6" y2="6" /><line x1="16" x2="16" y1="14" y2="18" /><path d="M16 10h.01" /><path d="M12 10h.01" /><path d="M8 10h.01" /><path d="M12 14h.01" /><path d="M8 14h.01" /><path d="M12 18h.01" /><path d="M8 18h.01" /></svg>`,
+            Utensils: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>`,
+            Copy: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`
+        };
+
+        const userProfiles = {
+            'peilin': { name: '貝琳', color: 'bg-pink-100 text-pink-600', border: 'border-pink-200', img: 'https://duk.tw/4ijfmP.png', badge: 'bg-pink-500' },
+            'mom': { name: '媽媽', color: 'bg-orange-100 text-orange-600', border: 'border-orange-200', img: 'https://duk.tw/rVfW33.png', badge: 'bg-orange-500' },
+            'chunyen': { name: '俊彥', color: 'bg-green-100 text-green-600', border: 'border-green-200', img: 'https://duk.tw/vErKz9.webp', badge: 'bg-green-500' },
+            'chihjung': { name: '志榮', color: 'bg-blue-100 text-blue-600', border: 'border-blue-200', img: 'https://duk.tw/8FAirF.png', badge: 'bg-blue-500' },
+            'guest': { name: '訪客', color: 'bg-teal-100 text-teal-600', border: 'border-teal-200', img: 'https://duk.tw/byBfyB.png', badge: 'bg-teal-500' }, 
+            'all': { name: '共同', color: 'bg-gray-100 text-gray-600', border: 'border-gray-200', icon: '🌟', badge: 'bg-gray-500' }
+        };
+
+        const locationsMap = {
+            'day1': { lat: 35.1815, lon: 136.9066, name: '名古屋' }, 'day2': { lat: 35.1815, lon: 136.9066, name: '名古屋' },
+            'day3': { lat: 35.1743, lon: 137.0543, name: '長久手' }, 'day4': { lat: 36.1461, lon: 137.2523, name: '高山' },
+            'day5': { lat: 36.6953, lon: 137.2113, name: '富山' }, 'day6': { lat: 36.5664, lon: 137.6621, name: '立山' },
+            'day7': { lat: 36.5613, lon: 136.6562, name: '金澤' }, 'day8': { lat: 35.8038, lon: 137.2464, name: '下呂' },
+            'day9': { lat: 35.3794, lon: 136.9456, name: '犬山' }, 'day10': { lat: 35.1815, lon: 136.9066, name: '名古屋' }
+        };
+
+        const initialItineraryData = {
+            'day1': [
+                { type: 'flight', time: '06:00-08:30', location: '中部機場 (NGO)', notes: '抵達時間06:00，機場早餐待領租車', detail: '樂桃 MM722', addedBy: 'peilin' },
+                { type: 'spot', time: '10:00-12:00', location: '熱田神宮', notes: '來參拜日本神劍，烏拉！！', addedBy: 'peilin' },
+                { type: 'food', time: '12:30-14:30', location: '熱田蓬萊軒', notes: '鰻魚三吃必排，超美味呀哈！', addedBy: 'peilin' },
+                { type: 'hotel', time: '18:00', location: '名古屋王子大飯店', notes: '第一晚早點休息！(含早餐)', detail: '欣賞高樓夜景', addedBy: 'peilin' },
+            ],
+            'day2': [
+                { type: 'spot', time: '10:00-18:00', location: '名古屋市區散策 + 採買', notes: '要把藥妝和伴手禮買齊！', addedBy: 'peilin' },
+                { type: 'hotel', time: '19:00', location: '名古屋榮彩鸿酒店', notes: '今晚入住榮商圈', addedBy: 'peilin' },
+            ],
+            'day3': [
+                { type: 'spot', time: '07:30-17:00', location: '吉卜力樂園', notes: '進入宮崎駿的魔法世界！', addedBy: 'peilin' },
+                { type: 'hotel', time: '18:30', location: '名古屋榮彩鸿酒店', notes: '續住榮商圈', addedBy: 'peilin' },
+            ],
+            'day4': [
+                { type: 'flight', time: '06:00', location: '志榮抵達中部機場', notes: '弟弟抵達！', addedBy: 'chihjung' },
+                { type: 'transport', time: '07:00-08:30', location: '中部機場接志榮', notes: '去機場接弟弟會合囉！', addedBy: 'peilin' },
+                { type: 'spot', time: '09:00-10:30', location: '常滑招財貓', notes: '超巨大的招財貓！', addedBy: 'peilin' },
+                { type: 'spot', time: '11:30-13:00', location: '高山老街', notes: '逛逛老街吃飛驒牛小吃！', addedBy: 'peilin' },
+                { type: 'food', time: '13:00-15:00', location: '味藏天國', notes: '午間燒肉套餐超划算！', addedBy: 'peilin' },
+                { type: 'hotel', time: '17:00', location: 'TAOYA和倉', notes: '享受頂級溫泉', addedBy: 'peilin' },
+            ],
+            'day5': [
+                { type: 'spot', time: '09:30-11:30', location: '和倉溫泉周邊', notes: '泡完湯散散步', addedBy: 'peilin' },
+                { type: 'food', time: '12:00-14:00', location: '近江町市場', notes: '吃最新鮮的海鮮丼飯！', addedBy: 'peilin' },
+                { type: 'spot', time: '14:30-17:00', location: '富山市區散策 + 採買', notes: '富山市區逛逛買買。', addedBy: 'peilin' },
+                { type: 'hotel', time: '18:00', location: 'Hotel Enoe Toyama', notes: '富山住宿', addedBy: 'peilin' },
+            ],
+            'day6': [
+                { type: 'spot', time: '10:00-14:00', location: '立山車站 -> 黑部水庫', notes: '看壯觀的景色', addedBy: 'peilin' },
+                { type: 'hotel', time: '17:30', location: '天狗平山莊', notes: '立山上住一晚！', addedBy: 'peilin' },
+            ],
+            'day7': [
+                { type: 'spot', time: '09:00-12:00', location: '大雪谷', notes: '冷颼颼的超高雪壁！', addedBy: 'peilin' },
+                { type: 'spot', time: '14:00-17:30', location: '金澤市區', notes: '逛逛金澤市區', addedBy: 'peilin' },
+                { type: 'hotel', time: '18:00', location: '金澤御宿野乃', notes: '日式榻榻米飯店', addedBy: 'peilin' },
+            ],
+            'day8': [
+                { type: 'transport', time: '10:10-11:30', location: '前往小松機場', notes: '送弟弟去搭機！', addedBy: 'peilin' },
+                { type: 'flight', time: '11:45', location: '志榮搭機返台', notes: '長榮 BR157', addedBy: 'chihjung' },
+                { type: 'spot', time: '14:00-16:00', location: '下呂溫泉街', notes: '日本三大名泉！', addedBy: 'peilin' },
+                { type: 'hotel', time: '16:30', location: '下呂溫泉水明館', notes: '老字號溫泉旅館', addedBy: 'peilin' },
+            ],
+            'day9': [
+                { type: 'spot', time: '10:00-12:30', location: '有樂苑', notes: '欣賞日式庭園', addedBy: 'peilin' },
+                { type: 'hotel', time: '20:00', location: '犬山英迪格', notes: '設計飯店', addedBy: 'peilin' },
+            ],
+            'day10': [
+                { type: 'spot', time: '09:30-12:00', location: '犬山城', notes: '最古老天守閣！', addedBy: 'peilin' },
+                { type: 'spot', time: '14:00-18:00', location: '名古屋最後採買', notes: '把握機會爆買！', addedBy: 'peilin' },
+                { type: 'flight', time: '21:45', location: '虎航 IT209', notes: '滿載而歸！', addedBy: 'peilin' },
+            ]
+        };
+
+        const days = [
+            { id: 'day1', date: '5/8', name: '名古屋', icon: dayIcons[0] }, { id: 'day2', date: '5/9', name: '名古屋', icon: dayIcons[1] },
+            { id: 'day3', date: '5/10', name: '長久手', icon: dayIcons[2] }, { id: 'day4', date: '5/11', name: '高山', icon: dayIcons[3] },
+            { id: 'day5', date: '5/12', name: '富山', icon: dayIcons[4] }, { id: 'day6', date: '5/13', name: '立山', icon: dayIcons[5] },
+            { id: 'day7', date: '5/14', name: '金澤', icon: dayIcons[6] }, { id: 'day8', date: '5/15', name: '下呂', icon: dayIcons[7] },
+            { id: 'day9', date: '5/16', name: '犬山', icon: dayIcons[8] }, { id: 'day10', date: '5/17', name: '名古屋', icon: dayIcons[9] }
+        ];
+
+        const defaultChecklist = [
+            { id: 1, text: "護照、日幣與信用卡", checked: false, assignee: 'all' },
+            { id: 2, text: "VJW 註冊截圖", checked: false, assignee: 'all' },
+            { id: 3, text: "上網 eSIM 測試", checked: false, assignee: 'peilin' },
+            { id: 4, text: "常備藥品、營養品", checked: false, assignee: 'mom' },
+            { id: 5, text: "相機跟行動電源", checked: false, assignee: 'chunyen' },
+            { id: 6, text: "Switch 掌機", checked: false, assignee: 'chihjung' }
+        ];
+
+        const getSavedUser = () => { try { return localStorage.getItem('chiikawa-user') || null; } catch(e) { return null; } };
+
+        // 💡 將狀態綁在 window 上，確保無論何時都能存取
+        window.state = {
+            currentUser: getSavedUser(), 
+            activeTab: 'itinerary', 
+            activeDay: 'day1',
+            activeChecklistTab: 'all', 
+            activeListMode: 'checklist', 
+            activeMemoryMode: 'photo', 
+            wishCategory: 'food', 
+            diaryMood: '🥰', 
+            jpyInput: 1000,
+            exchangeRate: 0.215, 
+            isEditingRate: false,
+            activeAI: null,
+            copied: false,
+            gachaResult: null,           
+            gachaAnimating: false,
+            isFortuneDrawing: false,
+            fortuneResult: null,
+            syncStatus: 'syncing', 
+            memories: [],
+            itinerary: initialItineraryData,
+            checklist: defaultChecklist,
+            expenses: [], 
+            wishes: [], 
+            diaries: [], 
+            modalConfig: { isOpen: false, isEdit: false, dayId: '', index: null },
+            expenseModal: { isOpen: false, description: '', amount: '', currency: 'JPY' }, 
+            formData: { type: 'spot', time: '10:00-12:00', location: '', notes: '', detail: '', highlights: '' },
+            deleteConfirm: { isOpen: false, dayId: '', index: null, location: '' },
+            showUserSelect: !getSavedUser()
+        };
+
+        window.app = null; window.auth = null; window.db = null;
+        
+        try {
+            window.app = initializeApp(MY_OWN_FIREBASE_CONFIG);
+            window.auth = getAuth(window.app);
+            window.db = initializeFirestore(window.app, { localCache: memoryLocalCache() });
+            
+            signInAnonymously(window.auth).catch(err => {
+                console.error("登入失敗:", err);
+                window.state.syncStatus = 'error'; window.triggerRender();
+            });
+
+            onAuthStateChanged(window.auth, (u) => {
+                if (u) {
+                    const docRef = doc(window.db, 'chiikawa_trip', 'shared_data');
+                    onSnapshot(docRef, (snapshot) => {
+                        if (snapshot.exists()) {
+                            const data = snapshot.data();
+                            window.state.itinerary = data.itinerary || initialItineraryData;
+                            window.state.checklist = data.checklist || defaultChecklist;
+                            window.state.memories = data.memories || [];
+                            window.state.expenses = data.expenses || []; 
+                            window.state.wishes = data.wishes || []; 
+                            window.state.diaries = data.diaries || []; 
+                            window.state.exchangeRate = data.exchangeRate || 0.215;
+                            window.state.syncStatus = 'synced';
+                            window.triggerRender();
+                        } else {
+                            window.saveToCloud();
+                        }
+                    }, (error) => {
+                        console.error("讀取失敗:", error);
+                        window.state.syncStatus = 'error'; window.triggerRender();
+                    });
+                }
+            });
+        } catch (e) {
+            console.error("初始化崩潰:", e);
+            window.state.syncStatus = 'error'; window.triggerRender();
+        }
+
+        window.saveToCloud = async () => {
+            if (!window.auth || !window.auth.currentUser || !window.db) return;
+            window.state.syncStatus = 'syncing'; window.triggerRender();
+            try {
+                await setDoc(doc(window.db, 'chiikawa_trip', 'shared_data'), {
+                    itinerary: window.state.itinerary, checklist: window.state.checklist,
+                    memories: window.state.memories, expenses: window.state.expenses,
+                    wishes: window.state.wishes, diaries: window.state.diaries, exchangeRate: window.state.exchangeRate
+                });
+                window.state.syncStatus = 'synced'; window.triggerRender();
+            } catch (e) { window.state.syncStatus = 'error'; window.triggerRender(); }
+        };
+
+        window.weatherCache = {};
+        window.fetchWeather = async (dayId) => {
+            if (window.weatherCache[dayId]) return;
+            window.weatherCache[dayId] = { loading: true }; window.triggerRender();
+            try {
+                const loc = locationsMap[dayId]; const dayInfo = days.find(d => d.id === dayId);
+                const [month, day] = dayInfo.date.split('/'); const targetDate = `2026-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+                let res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&daily=weathercode,temperature_2m_max,temperature_2m_min&timezone=Asia%2FTokyo&start_date=${targetDate}&end_date=${targetDate}`);
+                let isFallback = false;
+                if (!res.ok) { res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&daily=weathercode,temperature_2m_max,temperature_2m_min&timezone=Asia%2FTokyo&forecast_days=1`); isFallback = true; }
+                const data = await res.json();
+                const max = Math.round(data.daily.temperature_2m_max[0]), min = Math.round(data.daily.temperature_2m_min[0]);
+                const code = data.daily.weathercode[0];
+                let icon = '<i data-lucide="sun" class="text-orange-400"></i>', desc = '晴朗';
+                if ([1, 2, 3].includes(code)) { icon = '<i data-lucide="cloud" class="text-blue-300"></i>'; desc = '多雲'; }
+                else if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) { icon = '<i data-lucide="cloud-rain" class="text-blue-500"></i>'; desc = '下雨'; }
+                window.weatherCache[dayId] = { loading: false, max, min, icon, desc, locName: loc.name, isFallback, targetDate: dayInfo.date };
+            } catch (e) { window.weatherCache[dayId] = { loading: false, error: true }; }
+            window.triggerRender();
+        };
+
+        const escapeHTML = (str) => {
+            if (str === null || str === undefined) return '';
+            return String(str).replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag));
+        };
+
+        const getGreeting = () => {
+            const hour = new Date().getHours();
+            if (hour < 11) return '早安呀哈！準備出發！';
+            if (hour < 17) return '午安烏拉！玩得開心嗎？';
+            return '晚安～來吃頓大餐吧！';
+        };
+
+        const getCountdown = () => {
+            const diff = Math.ceil((new Date('2026-05-08T00:00:00+08:00') - new Date()) / (1000 * 60 * 60 * 24));
+            return diff > 0 ? `距離出發還有 <span class="text-[#FF6B9E] font-black mx-1 text-[13px]">${diff}</span> 天！` : `旅途愉快！🍡`;
+        };
+
+        // ✨ 完美恢復：AI 導覽完整台詞庫 ✨
+        const getAIGuide = (location, notes) => {
+            const preDefined = {
+                '中部機場 (NGO)': '抵達中部國際機場啦！下機後記得先去領車，機場裡也有超多好吃的可以先墊墊胃哦！呀哈！',
+                '熱田神宮': '烏拉！！這裡是日本三大神宮之一哦！裡面供奉著傳說中的草薙劍，吸收滿滿芬多精的同時，別忘了買個保平安的御守！',
+                '熱田蓬萊軒': '呀哈！這可是名古屋必吃的鰻魚飯始祖！『鰻魚三吃』：一吃原味、二吃加蔥海苔、三吃茶泡飯，好吃到要融化啦～',
+                '名古屋王子大飯店': '哇！這間飯店位在高樓層，晚上的夜景超級浪漫～記得早點起床享受豐盛的早餐哦，呀哈！',
+                '名古屋市區散策 + 採買': '榮商圈跟大須商店街超好逛！兔兔已經準備好要大買特買啦，藥妝、伴手禮一次買齊，烏拉！！',
+                '名古屋榮彩鸿酒店': '就在超熱鬧的榮商圈裡面！走幾步路就可以瘋狂血拼，逛累了隨時回來休息，超棒的！',
+                '吉卜力樂園': '進入宮崎駿的魔法世界啦！記得去『青春之丘』找貓男爵，還有『大倉庫』裡有無臉男可以合照哦！買周邊買到剁手手！',
+                '志榮抵達中部機場': '志榮終於抵達啦！大家要準備大合體了，超級期待接下來的行程，烏拉！！',
+                '常滑招財貓': '超巨大的『常滑系』招財貓就在這裡！保佑旅途平安又發大財，快來跟巨大貓頭合影喵～小八幫你拍！',
+                '高山老街': '飛驒小京都！木造建築超有fu，一定要吃飛驒牛握壽司和五平餅，配上一口當地清酒，最高！呀哈！',
+                '味藏天國': '大口吃肉的時間到了，烏拉！！飛驒牛的油花超級美，入口即化，午間套餐超級划算，千萬別錯過！',
+                'TAOYA和倉': '哇～是頂級溫泉飯店！一泊二食太享受了，泡著暖呼呼的溫泉看海景，吉伊卡哇們都要睡著了...',
+                '和倉溫泉周邊': '泡完湯在附近散散步，吹吹海風超舒服的！還可以去找找看有沒有好吃的溫泉饅頭，呀哈！',
+                '近江町市場': '金澤的廚房！海鮮超級新鮮，海鮮丼必吃，還有金箔冰淇淋可以嚐鮮，滿嘴都是奢華的味道呀哈！',
+                '富山市區散策 + 採買': '富山市有很棒的玻璃美術館，還有超美的環水公園星巴克！記得買些富山特產白蝦餅當伴手禮喔！',
+                '立山車站 -> 黑部水庫': '搭乘各種交通工具上山超好玩！黑部水庫洩洪氣勢磅礴，高山空氣超級清新，深呼吸～',
+                '大雪谷': '冷颼颼的烏拉！！高達十幾公尺的大雪壁超級壯觀，大自然的鬼斧神工絕對要多拍幾張照！',
+                '金澤市區': '兼六園、東茶屋街、21世紀美術館都在這！充滿藝術與傳統氣息的城市，超好拍的啦！',
+                '下呂溫泉街': '日本三大名泉之一！水質滑溜溜的被稱為『美人湯』，泡完皮膚會跟白煮蛋一樣嫩哦！記得吃溫泉布丁！',
+                '犬山城': '日本現存最古老的天守閣！爬上頂樓可以俯瞰木曾川的絕景，城下的城下町也很好逛，吃個烤糰子吧！',
+                '名古屋最後採買': '最後的掃貨時間！把握機會把漏買的伴手禮全部補齊！烏拉！！'
+            };
+            if (preDefined[location]) return preDefined[location];
+
+            const textToCheck = (String(location) + ' ' + String(notes || '')).toLowerCase();
+            if (textToCheck.includes('吃') || textToCheck.includes('麵') || textToCheck.includes('肉') || textToCheck.includes('餐廳') || textToCheck.includes('壽司')) return '呀哈！聽起來超級好吃！準備好大快朵頤了嗎？記得吃之前先讓小八拍張照紀錄喔！🍡';
+            if (textToCheck.includes('買') || textToCheck.includes('店') || textToCheck.includes('逛') || textToCheck.includes('藥妝') || textToCheck.includes('購物')) return '魔法小卡準備好了嗎？兔兔已經等不及要瘋狂血拼了！看到喜歡的就買下去吧！烏拉！！🛍️';
+            if (textToCheck.includes('城') || textToCheck.includes('寺') || textToCheck.includes('神') || textToCheck.includes('山')) return '哇～感覺是個風景很漂亮的地方呢！準備好相機，一起留下美好的全家福合照吧！📸';
+            if (textToCheck.includes('車') || textToCheck.includes('機') || textToCheck.includes('站') || textToCheck.includes('交通')) return '要準備移動囉！大家東西記得拿齊，不要像兔兔一樣把東西忘在車上了！🚗';
+            if (textToCheck.includes('宿') || textToCheck.includes('飯店') || textToCheck.includes('旅館')) return '終於可以好好休息了！把行李放下，舒服地躺在床上吧～吉伊卡哇們也累壞了💤';
+            return '這是一個充滿驚喜的新行程點！小八幫你記下來了，我們到時候一起去探索看看吧！烏拉！✨';
+        };
+
+        // ================= 防閃爍渲染引擎 =================
+        let renderTimer = null;
+        window.triggerRender = () => {
+            clearTimeout(renderTimer);
+            renderTimer = setTimeout(() => {
+                renderHeader();
+                renderMainContent();
+                renderNav();
+                renderModals();
+                if (window.lucide) window.lucide.createIcons();
+            }, 10);
+        };
+
+        const renderHeader = () => {
+            const dayIndex = days.findIndex(d => d.id === window.state.activeDay);
+            const tripProgress = Math.round(((dayIndex + 1) / days.length) * 100);
+            
+            let syncIndicator = window.state.syncStatus === 'synced' ? '<div class="absolute top-4 right-4 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-full text-[10px] font-black text-green-500 shadow-sm flex items-center gap-1"><i data-lucide="cloud-check" class="w-3 h-3"></i> 已同步</div>' : 
+                               window.state.syncStatus === 'syncing' ? '<div class="absolute top-4 right-4 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-full text-[10px] font-black text-blue-500 shadow-sm flex items-center gap-1"><i data-lucide="cloud-cog" class="w-3 h-3 animate-spin"></i> 同步中</div>' : 
+                               '<div class="absolute top-4 right-4 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-full text-[10px] font-black text-red-500 shadow-sm flex items-center gap-1"><i data-lucide="cloud-off" class="w-3 h-3"></i> 同步失敗</div>';
+
+            let userBadge = '';
+            if (window.state.currentUser && userProfiles[window.state.currentUser]) {
+                const p = userProfiles[window.state.currentUser];
+                const iconHtml = p.img ? `<img src="${p.img}" class="w-5 h-5 rounded-full object-cover bg-white shadow-sm p-[1.5px] border border-pink-100">` : `<span class="text-sm">${p.icon}</span>`;
+                userBadge = `
+                    <button onclick="window.showUserSelectModal()" class="absolute top-14 right-4 bg-white/90 backdrop-blur-md px-2.5 py-1.5 rounded-full text-[12px] font-black text-[#5D4A45] shadow-sm flex items-center gap-1.5 active:scale-95 transition-transform border border-white">
+                        ${iconHtml} <span class="pr-1">${p.name}</span>
+                    </button>
+                `;
+            }
+
+            const headerHtml = `
+                <div class="absolute inset-0 bg-cover bg-center opacity-80" style="background-image: url('${bannerUrl}')"></div>
+                <div class="absolute inset-x-0 bottom-0 h-full bg-gradient-to-t from-[#FFF4F7] via-[#FFF4F7]/80 to-transparent"></div>
+                
+                <div class="absolute top-4 left-4 bg-white/80 backdrop-blur-md px-3.5 py-1.5 rounded-full text-[11px] font-black text-[#FF6B9E] shadow-sm flex items-center gap-1.5">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#FF6B9E]"></i>${getGreeting()}
+                </div>
+                ${syncIndicator}${userBadge}
+
+                <div class="absolute bottom-5 left-0 w-full px-6">
+                    <h1 class="text-[26px] font-black tracking-widest text-[#5D4A45] drop-shadow-sm mb-1 flex items-center gap-2">中部 · 北陸之旅 🍡</h1>
+                    <div class="flex items-center gap-2 mb-2 flex-wrap">
+                        <span class="text-[10px] font-bold text-[#FF6B9E] bg-white/90 shadow-sm px-3 py-1 rounded-full uppercase tracking-widest">2026.05 Journey</span>
+                        <span class="text-[11px] font-bold text-[#5D4A45] bg-white/70 backdrop-blur-sm px-3 py-1 rounded-full shadow-sm flex items-center gap-1 border border-white"><i data-lucide="calendar-heart" class="w-3.5 h-3.5 text-[#FF6B9E]"></i>${getCountdown()}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <div class="h-1.5 flex-1 bg-white/80 rounded-full overflow-hidden shadow-inner"><div class="h-full bg-gradient-to-r from-[#FF9EBE] to-[#FF6B9E] rounded-full transition-all duration-500" style="width: ${tripProgress}%"></div></div>
+                        <span class="text-[9px] font-black text-[#5D4A45]/70">DAY ${dayIndex + 1}/10</span>
+                    </div>
+                </div>
+            `;
+            
+            const headerEl = document.getElementById('app-header');
+            if (headerEl.innerHTML !== headerHtml) headerEl.innerHTML = headerHtml;
+        };
+
+        const renderNav = () => {
+            const tabs = [
+                { id: 'prep', icon: '<i data-lucide="clipboard-list" class="w-5 h-5"></i>', label: '清單', c1: 'bg-gradient-to-br from-[#7DD3FC] to-[#38BDF8] text-white shadow-md', c2: 'bg-white/90 text-[#38BDF8]' }, 
+                { id: 'itinerary', icon: '<i data-lucide="map-pin" class="w-5 h-5"></i>', label: '行程', c1: 'bg-gradient-to-br from-[#FF9EBE] to-[#FF82AB] text-white shadow-md', c2: 'bg-white/90 text-[#FF82AB]' },
+                { id: 'accounting', icon: '<i data-lucide="book-lock" class="w-5 h-5"></i>', label: '私房錢', c1: 'bg-gradient-to-br from-[#A78BFA] to-[#8B5CF6] text-white shadow-md', c2: 'bg-white/90 text-[#8B5CF6]' },
+                { id: 'memories', icon: '<i data-lucide="camera" class="w-5 h-5"></i>', label: '回憶', c1: 'bg-gradient-to-br from-[#F472B6] to-[#DB2777] text-white shadow-md', c2: 'bg-white/90 text-[#DB2777]' },
+                { id: 'tools', icon: '<i data-lucide="calculator" class="w-5 h-5"></i>', label: '工具', c1: 'bg-gradient-to-br from-[#FDE047] to-[#EAB308] text-white shadow-md', c2: 'bg-white/90 text-[#EAB308]' }
+            ];
+            const navHtml = tabs.map(t => {
+                const isActive = window.state.activeTab === t.id;
+                return `
+                    <button onclick="window.switchTab('${t.id}')" class="flex-1 flex flex-col items-center gap-1.5 transition-all duration-300 ${isActive ? 'scale-110 -translate-y-1' : 'opacity-50 hover:opacity-100'}">
+                        <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-[1rem] flex items-center justify-center shadow-sm border border-white transition-all ${isActive ? t.c1 : t.c2}">${t.icon}</div>
+                        <span class="text-[9px] font-black uppercase tracking-tighter ${isActive ? t.c1.split(' ')[3] : 'text-[#5D4A45]'}">${t.label}</span>
+                    </button>
+                `;
+            }).join('');
+            
+            const navEl = document.getElementById('bottom-nav');
+            if (navEl.innerHTML !== navHtml) navEl.innerHTML = navHtml;
+        };
+
+        const renderMainContent = () => {
+            let html = '';
+            if (window.state.activeTab === 'itinerary') html = generateItineraryHTML();
+            else if (window.state.activeTab === 'tools') html = generateToolsHTML();
+            else if (window.state.activeTab === 'prep') html = generatePrepHTML();
+            else if (window.state.activeTab === 'memories') html = generateMemoriesHTML(); 
+            else if (window.state.activeTab === 'accounting') html = generateAccountingHTML(); 
+            document.getElementById('main-content').innerHTML = `<div class="animate-fadeIn">${html}</div>`;
+        };
+
+        // ================= 各分頁視圖生成 =================
+
+        const generateAccountingHTML = () => {
+            const myExpenses = window.state.expenses.filter(e => e.owner === window.state.currentUser).sort((a, b) => b.id - a.id);
+            const p = userProfiles[window.state.currentUser || 'peilin'] || userProfiles['guest'];
+            let totalJPY_direct = 0; let totalTWD_direct = 0;
+
+            let listHtml = myExpenses.length === 0 ? 
+                `<div class="text-center py-10 text-purple-400 font-bold relative z-10"><p>目前還沒有花費喔！</p><p class="text-xs opacity-60 mt-1">點擊上方按鈕開始記帳吧 💸</p></div>` : 
+                myExpenses.map(exp => {
+                    const amt = parseFloat(exp.amount) || 0;
+                    const isTWD = exp.currency === 'TWD';
+                    if (isTWD) totalTWD_direct += amt; else totalJPY_direct += amt;
+
+                    const mainText = isTWD ? `NT$ ${amt.toLocaleString()}` : `¥ ${amt.toLocaleString()}`;
+                    const subText = isTWD ? `¥ ${Math.round(amt / window.state.exchangeRate).toLocaleString()}` : `NT$ ${Math.round(amt * window.state.exchangeRate).toLocaleString()}`;
+
+                    return `
+                        <div class="flex items-center justify-between glass-card p-4 rounded-2xl mb-3 shadow-sm border border-white/60 animate-fadeIn relative z-10">
+                            <div class="flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-full bg-purple-50/80 flex items-center justify-center text-purple-400 shadow-inner shrink-0 border border-purple-100/50"><i data-lucide="shopping-bag" class="w-5 h-5"></i></div>
+                                <div><h4 class="font-black text-[#5D4A45] text-sm">${escapeHTML(exp.description)}</h4><p class="text-[10px] font-bold text-gray-500">${exp.date}</p></div>
+                            </div>
+                            <div class="flex items-center gap-3 shrink-0">
+                                <div class="text-right">
+                                    <p class="font-black text-purple-600 text-lg">${mainText}</p>
+                                    <p class="text-[9px] font-bold text-purple-400/80 uppercase">${subText}</p>
+                                </div>
+                                <button onclick="window.deleteExpense(${exp.id})" class="w-8 h-8 rounded-full bg-red-50/80 text-red-400 hover:text-red-500 flex items-center justify-center transition-colors active:scale-95 border border-red-100"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+            const finalTotalTWD = totalTWD_direct + Math.round(totalJPY_direct * window.state.exchangeRate);
+            const finalTotalJPY = totalJPY_direct + Math.round(totalTWD_direct / window.state.exchangeRate);
+            const headerIconHtml = p.img ? `<img src="${p.img}" class="w-6 h-6 rounded-full inline-block object-cover bg-white/80 p-[1.5px] border border-white/50 shadow-sm">` : `<span class="text-lg">${p.icon}</span>`;
+
+            return `
+                <div class="px-5 mt-4 space-y-5 relative">
+                    <div class="bg-gradient-to-br from-purple-400 to-indigo-500 rounded-[2.5rem] p-6 text-white shadow-[0_8px_20px_rgba(139,92,246,0.3)] relative overflow-hidden">
+                        <div class="absolute -right-6 -top-6 text-purple-300/30"><svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+                        <div class="relative z-10">
+                            <div class="flex justify-between items-center mb-4">
+                                <h2 class="font-black text-white text-[15px] tracking-widest flex items-center gap-2">
+                                    ${headerIconHtml} <span class="drop-shadow-sm">${p.name} 的小金庫</span>
+                                </h2>
+                                <span class="bg-white/20 px-2.5 py-1 rounded-full text-[10px] font-black backdrop-blur-sm border border-purple-300">匯率: ${window.state.exchangeRate}</span>
+                            </div>
+                            <div class="flex items-end gap-2 mb-1"><span class="text-2xl font-black mb-1 drop-shadow-sm">¥</span><span class="text-5xl font-black tracking-tighter drop-shadow-sm">${finalTotalJPY.toLocaleString()}</span></div>
+                            <div class="text-purple-100 font-bold text-sm mb-2 drop-shadow-sm">總計大約 NT$ ${finalTotalTWD.toLocaleString()}</div>
+                            <div class="inline-block bg-purple-900/30 px-2 py-1 rounded text-[9px] font-bold text-purple-100 backdrop-blur-md">🤫 只有你看得到這裡的花費紀錄哦！</div>
+                        </div>
+                    </div>
+                    <div class="glass-card rounded-[2.5rem] p-6 shadow-md relative overflow-hidden min-h-[300px]">
+                        <!-- ✨ 絕對頂層透視浮水印 ✨ -->
+                        <img src="${watermarks.account}" class="watermark w-56 -bottom-6 -right-6">
+                        <div class="flex justify-between items-center mb-4 px-2 relative z-10">
+                            <h3 class="font-black text-[#5D4A45] text-lg">花費明細</h3>
+                            <button onclick="window.openExpenseModal()" class="bg-purple-500 text-white px-4 py-2 rounded-full font-black text-xs shadow-sm hover:bg-purple-600 active:scale-95 flex items-center gap-1 border border-purple-400"><i data-lucide="plus" class="w-3.5 h-3.5"></i> 記一筆</button>
+                        </div>
+                        <div class="space-y-0 relative z-10">${listHtml}</div>
+                    </div>
+                </div>
+            `;
+        };
+
+        const generateMemoriesHTML = () => {
+            const isPhoto = window.state.activeMemoryMode === 'photo';
+            const toggleHtml = `
+                <div class="flex bg-white/60 backdrop-blur-md p-1.5 rounded-full mb-6 shadow-inner border border-white/60 max-w-[280px] mx-auto relative z-10">
+                    <button onclick="window.switchMemoryMode('photo')" class="flex-1 py-2.5 rounded-full font-black text-[13px] transition-all flex items-center justify-center gap-1.5 ${isPhoto ? 'bg-gradient-to-r from-[#F472B6] to-[#DB2777] text-white shadow-sm shadow-pink-200' : 'text-gray-500 hover:text-gray-700'}">📸 拍立得</button>
+                    <button onclick="window.switchMemoryMode('diary')" class="flex-1 py-2.5 rounded-full font-black text-[13px] transition-all flex items-center justify-center gap-1.5 ${!isPhoto ? 'bg-gradient-to-r from-[#F472B6] to-[#DB2777] text-white shadow-sm shadow-pink-200' : 'text-gray-500 hover:text-gray-700'}">📖 交換日記</button>
+                </div>
+            `;
+
+            if (isPhoto) {
+                let memoriesHtml = window.state.memories.length === 0 ? 
+                    `<div class="col-span-2 text-center py-12 flex flex-col items-center justify-center text-pink-400 relative z-10"><i data-lucide="image-plus" class="w-12 h-12 mb-3 text-pink-300"></i><p class="font-bold text-sm">還沒有照片喔！<br>快點上傳第一張合照吧！</p></div>` :
+                    window.state.memories.map((mem, i) => {
+                        const p = userProfiles[mem.addedBy] || userProfiles['guest'];
+                        const uploaderHtml = p.img ? `<img src="${p.img}" class="w-3.5 h-3.5 rounded-full inline object-cover bg-white/80 border border-gray-200 p-[1px]">` : `<span class="text-xs">${p.icon}</span>`;
+
+                        return `
+                            <div class="polaroid-card bg-white p-2.5 pb-4 rounded-lg transform transition-transform ${i%2===0?'-rotate-2':'rotate-2'} ${i%3===0?'translate-y-2':''} hover:scale-105 relative group z-10">
+                                <div class="aspect-square bg-gray-100 rounded-md mb-3 overflow-hidden relative">
+                                    <img src="${mem.image}" class="w-full h-full object-cover" />
+                                    <button onclick="window.deleteMemory(${mem.id})" class="absolute top-1.5 right-1.5 bg-black/60 text-white p-1.5 rounded-full opacity-0 group-hover:opacity-100 active:scale-95"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                </div>
+                                <p class="text-[#5D4A45] font-black text-[13px] text-center line-clamp-2 leading-tight">${escapeHTML(mem.caption)}</p>
+                                <div class="flex justify-between items-center mt-2 px-1">
+                                    <p class="text-gray-400 text-[9px] font-bold uppercase tracking-wider">${mem.date}</p>
+                                    <p class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-gray-50/80 text-gray-500 border border-gray-200 flex items-center gap-1 backdrop-blur-sm shadow-sm">${uploaderHtml} ${p.name}</p>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+
+                return `
+                    <div class="px-5 mt-4">
+                        ${toggleHtml}
+                        <div class="glass-card rounded-[2.5rem] p-6 shadow-md relative overflow-hidden min-h-[400px] animate-fadeIn">
+                            <!-- ✨ 絕對頂層透視浮水印 ✨ -->
+                            <img src="${watermarks.tool}" class="watermark w-48 -bottom-4 -right-4" />
+                            <div class="flex justify-between items-center mb-6 relative z-10">
+                                <h2 class="font-black text-xl text-[#DB2777] flex items-center gap-2"><i data-lucide="camera" class="w-6 h-6"></i> 雲端拍立得</h2>
+                                <button onclick="window.triggerPhotoUpload()" class="bg-gradient-to-r from-[#F472B6] to-[#DB2777] text-white px-4 py-2 rounded-full font-black text-sm shadow-sm active:scale-95 flex items-center gap-1.5 border border-pink-400"><i data-lucide="plus" class="w-4 h-4"></i> 新增</button>
+                                <input type="file" id="photo-upload" accept="image/*" class="hidden" onchange="window.handlePhotoUpload(event)">
+                            </div>
+                            <div class="grid grid-cols-2 gap-4 pb-4 relative z-10">${memoriesHtml}</div>
+                        </div>
+                    </div>
+                `;
+            } else {
+                const diaries = [...window.state.diaries].sort((a, b) => b.id - a.id);
+                let diaryListHtml = diaries.length === 0 ? 
+                    `<div class="text-center py-8 text-pink-400 font-bold text-sm relative z-10">還沒有人寫日記喔！快來分享今天的心情吧！呀哈！</div>` :
+                    diaries.map(d => {
+                        const p = userProfiles[d.owner] || userProfiles['guest'];
+                        const avatarHtml = p.img ? `<img src="${p.img}" class="w-10 h-10 rounded-full object-cover bg-white/80 p-[1.5px] border border-white/60 shadow-sm">` : `<div class="w-10 h-10 rounded-full ${p.color} flex items-center justify-center text-lg shadow-inner border border-white">${p.icon}</div>`;
+                        
+                        return `
+                            <div class="bg-white/70 backdrop-blur-md border border-white/60 shadow-sm rounded-[1.5rem] p-4 mb-4 relative group animate-fadeIn z-10">
+                                <div class="flex gap-3 items-start relative z-10">
+                                    <div class="shrink-0 relative">
+                                        ${avatarHtml}
+                                        <span class="absolute -bottom-1 -right-1 text-base drop-shadow-sm bg-white rounded-full leading-none border border-white/50">${d.mood}</span>
+                                    </div>
+                                    <div class="flex-1 min-w-0">
+                                        <div class="flex justify-between items-center mb-1.5">
+                                            <span class="font-black text-[#5D4A45] text-[13px]">${p.name}</span>
+                                            <span class="text-[9px] text-gray-500 font-bold">${d.date}</span>
+                                        </div>
+                                        <p class="text-[13px] text-[#5D4A45]/90 leading-relaxed font-bold break-words">${escapeHTML(d.text)}</p>
+                                    </div>
+                                </div>
+                                ${d.owner === window.state.currentUser ? `<button onclick="window.deleteDiary(${d.id})" class="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-red-50/90 text-red-400 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all border border-red-200 z-20"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>` : ''}
+                            </div>
+                        `;
+                    }).join('');
+
+                const moods = ['🥰', '🤤', '🤣', '🥺', '🥵'];
+                return `
+                    <div class="px-5 mt-4">
+                        ${toggleHtml}
+                        <div class="glass-card rounded-[2.5rem] p-6 shadow-md animate-fadeIn relative overflow-hidden min-h-[400px]">
+                            <!-- ✨ 絕對頂層透視浮水印 ✨ -->
+                            <img src="${watermarks.account}" class="watermark w-56 -bottom-6 -left-6" style="transform: scaleX(-1);" />
+                            <div class="relative z-10 mb-6">
+                                <h2 class="font-black text-xl text-[#DB2777] flex items-center gap-2 mb-4"><i data-lucide="book-heart" class="w-6 h-6"></i> 交換日記</h2>
+                                <div class="bg-white/50 backdrop-blur-sm border border-pink-200/50 rounded-[1.5rem] p-4 shadow-sm relative z-10">
+                                    <div class="flex justify-between mb-4 px-1">${moods.map(m => `<button onclick="window.setDiaryMood('${m}')" class="w-10 h-10 rounded-full text-2xl flex items-center justify-center transition-all ${window.state.diaryMood === m ? 'bg-white shadow-md scale-110 border-2 border-pink-300 z-10' : 'bg-white/50 grayscale opacity-60 border border-white/50'}">${m}</button>`).join('')}</div>
+                                    <div class="flex items-end gap-2">
+                                        <textarea id="new-diary-input" rows="2" placeholder="今天有什麼開心的事呢？呀哈！" class="flex-1 bg-white/80 border border-white shadow-sm rounded-xl px-3 py-2.5 text-sm font-bold text-[#5D4A45] focus:ring-2 focus:ring-pink-300 outline-none resize-none transition-colors"></textarea>
+                                        <button onclick="window.addDiary()" class="w-10 h-10 shrink-0 bg-gradient-to-r from-[#F472B6] to-[#DB2777] text-white rounded-xl shadow-sm active:scale-95 flex items-center justify-center border border-pink-400"><i data-lucide="send" class="w-4 h-4"></i></button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="space-y-0 relative z-10 pt-2">${diaryListHtml}</div>
+                        </div>
+                    </div>
+                `;
+            }
+        };
+
+        const generateItineraryHTML = () => {
+            const currentItinerary = window.state.itinerary[window.state.activeDay] || [];
+            let daysHtml = days.map(day => `
+                <button onclick="window.switchDay('${day.id}')" class="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-full transition-all shadow-sm border border-white ${window.state.activeDay === day.id ? 'bg-gradient-to-r from-[#FF9EBE] to-[#FF82AB] text-white scale-105' : 'bg-white/60 text-[#5D4A45]/60 hover:bg-white'}">
+                    <img src="${day.icon}" class="w-6 h-6 object-contain ${window.state.activeDay !== day.id ? 'grayscale opacity-60' : ''}" />
+                    <div class="flex flex-col items-start">
+                        <span class="text-[10px] font-bold tracking-widest uppercase ${window.state.activeDay === day.id ? 'text-white/90' : 'text-[#5D4A45]/40'}">DAY ${day.id.replace('day', '')}</span>
+                        <span class="text-[13px] font-black leading-none mt-0.5">${day.date}</span>
+                    </div>
+                </button>
+            `).join('');
+
+            const w = window.weatherCache[window.state.activeDay];
+            let weatherHtml = (!w || w.loading) ? `<div class="flex items-center gap-1.5 mt-1"><i data-lucide="loader-2" class="w-4 h-4 animate-spin text-[#FF6B9E]"></i><span class="font-black text-gray-400 text-sm">抓取中...</span></div>` : 
+                              (w.error) ? `<div class="flex items-center gap-1.5 mt-1 text-gray-400"><span class="font-black text-sm">無法取得天氣</span></div>` : 
+                              `<div class="flex items-center gap-1.5 mt-0.5"><div class="text-[22px] drop-shadow-sm flex items-center">${w.icon}</div><span class="font-black text-[#5D4A45] text-[15px]">${w.min}°-${w.max}°C</span></div>`;
+            if (!w) setTimeout(() => window.fetchWeather(window.state.activeDay), 0);
+
+            let listHtml = currentItinerary.length === 0 ? `<div class="text-center py-10 text-[#FF82AB] font-bold relative z-10"><p>這天還沒有行程喔！</p><p class="text-sm opacity-60 mt-1">點擊下方按鈕加入新行程吧 呀哈！</p></div>` :
+                currentItinerary.map((item, idx) => {
+                    let theme = { node: 'bg-[#93C5FD] border-[#DBEAFE]', pill: 'from-[#8BA4F9] to-[#A7BbfA]', text: 'text-[#2E3192]', icon: '<i data-lucide="plane" class="w-3.5 h-3.5"></i>', label: '航班資訊' };
+                    if (item.type === 'spot') theme = { node: 'bg-[#F472B6] border-[#FCE7F3]', pill: 'from-[#F472B6] to-[#F9A8D4]', text: 'text-[#831843]', icon: '<i data-lucide="map-pin" class="w-3.5 h-3.5"></i>', label: '景點行程' };
+                    else if (item.type === 'hotel') theme = { node: 'bg-[#FBBF24] border-[#FEF3C7]', pill: 'from-[#FBBF24] to-[#FDE68A]', text: 'text-[#78350F]', icon: '<i data-lucide="bed" class="w-3.5 h-3.5"></i>', label: '住宿地點' };
+                    else if (item.type === 'food') theme = { node: 'bg-[#FB923C] border-[#FFEDD5]', pill: 'from-[#FB923C] to-[#FDBA74]', text: 'text-[#7C2D12]', icon: CustomIcons.Utensils, label: '美食推薦' };
+                    else if (item.type === 'transport') theme = { node: 'bg-[#9CA3AF] border-[#F3F4F6]', pill: 'from-[#9CA3AF] to-[#D1D5DB]', text: 'text-[#374151]', icon: '<i data-lucide="car" class="w-3.5 h-3.5"></i>', label: '交通接駁' };
+
+                    const p = userProfiles[item.addedBy] || userProfiles['peilin'];
+                    const isAIOpen = window.state.activeAI === idx;
+                    const aiContent = isAIOpen ? getAIGuide(item.location, item.notes) : '';
+
+                    return `
+                        <div class="relative z-10 mb-8 last:mb-0 group">
+                            <div class="absolute -left-10 top-5 w-4 h-4 rounded-full border-[3px] shadow-sm z-20 ${theme.node} border-white ring-4 ring-white/50 group-hover:scale-110 transition-transform"></div>
+                            <div class="glass-card rounded-[2rem] p-5 shadow-[0_4px_20px_rgba(230,210,215,0.3)] relative overflow-hidden transition-all duration-300">
+                                <img src="${dayIcons[idx % 10]}" class="absolute -bottom-2 -right-4 w-36 h-36 object-contain opacity-[0.15] -rotate-12 pointer-events-none select-none z-20 mix-blend-multiply" />
+                                <div class="flex justify-between items-center mb-4 relative z-10">
+                                    <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-white bg-gradient-to-r ${theme.pill} shadow-sm border border-white/50">
+                                        ${theme.icon}<span class="text-[11px] font-black tracking-widest">${theme.label} · ${escapeHTML(item.time)}</span>
+                                    </div>
+                                    <span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-white/80 ${p.color} border ${p.border} ml-2 shadow-sm flex items-center gap-1.5"><img src="${p.img}" class="w-4 h-4 rounded-full object-cover bg-white border border-white/50 p-[1px]"> ${p.name}</span>
+                                </div>
+                                <h3 class="text-[22px] font-black leading-tight mb-4 ${theme.text} relative z-10 tracking-wide">${escapeHTML(item.location)}</h3>
+                                <div class="bg-white/60 backdrop-blur-sm border border-white/60 rounded-[1.5rem] p-4 mb-4 shadow-sm relative z-10">
+                                    ${item.detail ? `<div class="flex items-center gap-2.5 text-[#2E3192] font-black text-sm mb-3"><i data-lucide="ticket" class="w-4 h-4 text-[#8BA4F9]"></i>${escapeHTML(item.detail)}</div>` : ''}
+                                    <div class="flex items-start gap-2.5 text-[#5D4A45]/80 text-[13px] font-bold leading-relaxed whitespace-pre-line"><i data-lucide="pencil-line" class="w-4 h-4 text-[#A7BbfA] shrink-0 mt-0.5"></i><span>${escapeHTML(item.notes)}</span></div>
+                                </div>
+                                <div class="flex justify-between items-center mt-2 relative z-10">
+                                    <div class="flex gap-2">
+                                        ${item.type !== 'transport' && item.type !== 'flight' ? `<button onclick="window.toggleAI(${idx})" class="flex items-center gap-1.5 px-3.5 py-2 rounded-full font-black active:scale-95 border shadow-sm ${isAIOpen ? 'bg-[#FF82AB] text-white border-[#FF82AB]' : 'bg-white/70 text-[#FF6B9E] border-white'}"><i data-lucide="sparkles" class="w-3.5 h-3.5"></i><span class="text-[11px] tracking-widest">AI 導覽</span></button>` : ''}
+                                        <button onclick="window.openGoogleMaps('${window.state.activeDay}', ${idx})" class="flex items-center gap-1.5 px-3.5 py-2 rounded-full font-black border border-white shadow-sm bg-white/70 text-[#38BDF8] active:scale-95"><i data-lucide="navigation" class="w-3.5 h-3.5"></i><span class="text-[11px] tracking-widest">定位</span></button>
+                                    </div>
+                                    <div class="flex gap-1.5 shrink-0">
+                                        <button onclick="window.openEditModal('${window.state.activeDay}', ${idx})" class="w-8 h-8 rounded-xl bg-white/70 text-[#64748B] border border-white shadow-sm active:scale-95 flex items-center justify-center"><i data-lucide="edit" class="w-3.5 h-3.5"></i></button>
+                                        <button onclick="window.confirmDelete('${window.state.activeDay}', ${idx})" class="w-8 h-8 rounded-xl bg-white/70 text-[#94A3B8] hover:text-red-400 border border-white shadow-sm active:scale-95 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                    </div>
+                                </div>
+                                ${isAIOpen ? `
+                                    <div class="mt-4 pt-4 border-t-2 border-dashed border-[#F3E5E2]/60 animate-fadeIn relative z-10">
+                                        <div class="bg-gradient-to-br from-[#FDF4FF] to-[#FFF1F2] border border-white p-4 rounded-2xl relative shadow-sm">
+                                            <div class="absolute -top-3 left-4 bg-white text-[#D946EF] text-[10px] font-black px-3 py-0.5 rounded-full flex items-center gap-1 shadow-sm border border-purple-50"><i data-lucide="bot" class="w-3 h-3"></i> 小八為您介紹</div>
+                                            <p class="text-[13px] font-bold text-[#701A75] leading-relaxed mt-2">${aiContent}</p>
+                                        </div>
+                                    </div>
+                                ` : ''}
+                            </div>
+                        </div>
+                    `;
+                }).join('') + `
+                    <button onclick="window.copyTodayItinerary()" class="w-full mt-2 flex items-center justify-center gap-2 py-4 bg-[#00B900]/10 text-[#00B900] border border-[#00B900]/30 rounded-[1.5rem] font-black active:scale-95 shadow-sm relative z-10"><i data-lucide="${window.state.copyItinerarySuccess ? 'check-circle' : 'message-circle'}" class="w-5 h-5"></i> ${window.state.copyItinerarySuccess ? '已複製！快貼到 LINE' : '複製今日行程'}</button>
+                `;
+
+            return `
+                <div class="sticky top-0 z-40 bg-[#FFF4F7]/95 backdrop-blur-lg pt-4 pb-3 px-5 border-b border-white/60 shadow-sm">
+                    <div class="flex overflow-x-auto gap-3 no-scrollbar pb-1">${daysHtml}</div>
+                </div>
+                <div class="px-5 mt-4 space-y-5">
+                    <div class="flex gap-3 mb-6">
+                        <button onclick="window.openGoogleMapsRoute()" class="flex-1 bg-gradient-to-r from-[#FFEFF4] to-[#FFF9FB] border border-white rounded-[1.5rem] p-3 flex items-center justify-center gap-2 shadow-sm active:scale-95 transition-transform">
+                            <div class="w-8 h-8 rounded-full bg-[#FF82AB] flex items-center justify-center shadow-sm"><i data-lucide="map" class="w-4 h-4 text-white"></i></div>
+                            <span class="font-black text-[#FF6B9E] tracking-wider text-sm">開啟整日路線</span>
+                        </button>
+                        <div class="shrink-0 glass-card rounded-[1.5rem] px-4 py-3 flex flex-col items-center justify-center shadow-sm min-w-[100px]">
+                            <div class="text-[9px] font-black text-[#5D4A45]/60 flex items-center gap-1"><i data-lucide="sparkles" class="w-2.5 h-2.5 text-yellow-400"></i> ${w&&w.isFallback?`${w.locName}即時`:`${w?w.locName:''}預報`}</div>
+                            ${weatherHtml}
+                        </div>
+                    </div>
+                    <div class="relative pl-10 pb-8 mt-4">
+                        <div class="absolute top-4 bottom-8 left-[17px] w-0 border-l-[3px] border-dotted border-[#FFD1DC]/80 z-0"></div>
+                        ${listHtml}
+                        <button onclick="window.openAddModal()" class="w-full mt-4 flex items-center justify-center gap-2 py-4 border-[3px] border-dashed border-[#FFD1DC] rounded-[2rem] text-[#FF82AB] font-black hover:bg-[#FFF0F4] active:scale-95 shadow-sm bg-white/70 relative z-10"><i data-lucide="plus" class="w-5 h-5"></i> 新增夢幻行程</button>
+                    </div>
+                </div>
+            `;
+        };
+
+        const generateToolsHTML = () => {
+            const twdResult = Math.round(window.state.jpyInput * window.state.exchangeRate).toLocaleString();
+            let rateInputHtml = window.state.isEditingRate ? 
+                `<input type="number" step="0.001" value="${window.state.exchangeRate}" onchange="window.updateRateValue(this.value)" onblur="window.toggleRateEdit(false)" autofocus class="w-20 bg-white/80 border border-pink-200 rounded px-2 py-0.5 text-base font-black text-[#FF6B9E] text-center outline-none" />` : 
+                `<button onclick="window.toggleRateEdit(true)" class="flex items-center gap-1 text-xs font-black text-[#FF6B9E] bg-white/60 backdrop-blur-sm px-3 py-1 rounded-full border border-white/60 shadow-sm hover:bg-white/80">${window.state.exchangeRate} <i data-lucide="edit" class="w-3 h-3"></i></button>`;
+
+            return `
+                <div class="px-5 mt-4 space-y-6">
+                    <div class="glass-card rounded-[2.5rem] p-8 text-center shadow-md relative overflow-hidden">
+                        <img src="${watermarks.tool}" class="watermark w-56 -bottom-2 -right-2" />
+                        <div class="relative z-10">
+                            <div class="w-32 h-32 mx-auto mb-4"><img src="${exchangeIcon}" class="w-full h-full object-contain drop-shadow-lg" /></div>
+                            <h3 class="font-black text-xl mb-6 text-[#5D4A45] flex items-center justify-center gap-2"><img src="${moneyGoneIcon}" class="h-8 w-auto drop-shadow-sm" /> 匯率小幫手</h3>
+                            <div class="flex justify-center items-center gap-2 mb-6"><span class="text-[10px] font-bold text-[#5D4A45]/70">目前匯率：</span>${rateInputHtml}</div>
+                            <div class="flex justify-center gap-2 mb-4">
+                                ${[1000, 5000, 10000].map(amt => `<button onclick="window.updateJpy(${amt})" class="bg-white/60 backdrop-blur-sm border border-white/60 shadow-sm text-[#5D4A45] text-[11px] font-black py-2 px-4 rounded-full active:scale-95">¥${amt.toLocaleString()}</button>`).join('')}
+                            </div>
+                            <div class="space-y-4">
+                                <div class="relative">
+                                    <span class="absolute left-5 top-1/2 -translate-y-1/2 font-black text-[#5D4A45]/50 text-lg">JPY ¥</span>
+                                    <input type="number" id="jpy-input" value="${window.state.jpyInput}" oninput="window.handleJpyInput(this.value)" class="w-full bg-white/60 backdrop-blur-sm border border-white/60 rounded-[1.8rem] py-4 pl-24 pr-6 text-xl font-black outline-none focus:border-[#FDE047] text-right text-[#5D4A45]" />
+                                </div>
+                                <div class="py-2 flex justify-center text-3xl text-yellow-500/80">⬇</div>
+                                <div class="bg-gradient-to-br from-[#FEFCE8]/80 to-white/70 backdrop-blur-md border border-white/60 p-6 rounded-[2rem] shadow-sm relative">
+                                    <div class="text-[10px] font-black text-yellow-600/70 uppercase tracking-[0.2em] mb-1">呀哈！大約等於</div>
+                                    <span class="text-3xl font-black tracking-tighter text-[#5D4A45]" id="twd-result-text">NT$ ${twdResult}</span>
+                                    <button onclick="window.copyToClipboard()" class="absolute top-4 right-4 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-black border border-white/60 shadow-sm ${window.state.copied ? 'bg-green-100/90 text-green-600 border-green-200' : 'bg-white/70 text-[#5D4A45]/60 hover:bg-white'}">
+                                        ${window.state.copied ? '<i data-lucide="check-circle" class="w-3.5 h-3.5"></i> 已複製' : CustomIcons.Copy + ' 複製'}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="glass-card rounded-[2.5rem] p-8 text-center shadow-md relative overflow-hidden">
+                        <img src="${watermarks.prep}" class="watermark w-48 -bottom-6 -right-6" />
+                        <div class="relative z-10">
+                            <h3 class="font-black text-xl mb-3 text-[#5D4A45] flex items-center justify-center gap-2"><i data-lucide="dices" class="w-6 h-6 text-[#FF82AB]"></i>兔兔的晚餐扭蛋機</h3>
+                            <p class="text-xs font-bold text-[#5D4A45]/60 mb-6">選擇困難嗎？讓兔兔幫你決定今晚吃什麼！烏拉！！</p>
+                            <div class="bg-white/60 backdrop-blur-sm border border-pink-100/60 rounded-[1.5rem] p-6 mb-6 h-[100px] flex items-center justify-center shadow-inner">
+                                <span class="text-2xl font-black text-[#FF6B9E] ${window.state.gachaAnimating ? 'animate-pulse' : ''}">${window.state.gachaResult || '❓ 點擊按鈕抽籤 ❓'}</span>
+                            </div>
+                            <button onclick="window.playGacha()" class="w-full bg-gradient-to-r from-[#FF9EBE] to-[#FF82AB] text-white font-black text-lg py-4 rounded-[1.5rem] shadow-md active:scale-95 flex items-center justify-center gap-2 border border-pink-400">
+                                ${window.state.gachaAnimating ? '<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i> 兔兔正在想...' : '🎲 抽籤決定！'}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="glass-card rounded-[2.5rem] p-6 shadow-md relative text-center pb-10 overflow-hidden">
+                        <img src="${watermarks.wish}" class="watermark w-48 -bottom-6 -left-6" style="transform: scaleX(-1);" />
+                        <div class="relative z-10">
+                            <h3 class="font-black text-[18px] mb-2 text-[#5D4A45] flex items-center justify-center gap-2"><span class="text-2xl">⛩️</span> 每日好運御神籤</h3>
+                            <p class="text-[11px] font-bold text-[#5D4A45]/60 mb-5">每天早上出門前，讓小八幫你抽一張好運籤！</p>
+                            <div class="bg-gradient-to-b from-red-50/80 to-white/70 backdrop-blur-sm rounded-[1.5rem] p-6 border border-red-100/50 shadow-inner min-h-[120px] flex items-center justify-center mb-5">
+                                ${window.state.isFortuneDrawing ? `<div class="animate-shake flex flex-col items-center gap-2"><span class="text-4xl">🎋</span><span class="text-red-500 font-black text-sm">小八正在用力搖籤筒...</span></div>` : window.state.fortuneResult ? `<div class="animate-pop text-[#B91C1C] font-black text-lg leading-relaxed px-2">${window.state.fortuneResult}</div>` : `<span class="text-gray-500 font-bold text-sm">今天運勢如何呢？</span>`}
+                            </div>
+                            <button onclick="window.drawFortune()" class="w-full bg-gradient-to-r from-red-400 to-red-500 text-white font-black text-lg py-4 rounded-[1.5rem] shadow-md active:scale-95 flex items-center justify-center gap-2 border border-red-500" ${window.state.isFortuneDrawing ? 'disabled' : ''}>搖籤筒！</button>
+                        </div>
+                    </div>
+
+                    <!-- 旅遊小書匯出 -->
+                    <div class="glass-card rounded-[2.5rem] p-8 text-center shadow-md relative overflow-hidden mt-6">
+                        <img src="${watermarks.account}" class="watermark w-48 -bottom-6 -left-6" style="transform: scaleX(-1);" />
+                        <div class="relative z-10">
+                            <h3 class="font-black text-xl mb-3 text-[#5D4A45] flex items-center justify-center gap-2"><i data-lucide="book-open" class="w-6 h-6 text-[#FF82AB]"></i>旅遊小書匯出</h3>
+                            <p class="text-xs font-bold text-[#5D4A45]/60 mb-6">把我們的行程、照片和日記打包成 PDF 留念吧！呀哈！</p>
+                            <button onclick="window.exportTravelBooklet()" class="w-full bg-gradient-to-r from-[#FF9EBE] to-[#FF82AB] text-white font-black text-lg py-4 rounded-[1.5rem] shadow-md hover:shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2 border border-pink-400">
+                                <i data-lucide="printer" class="w-5 h-5"></i> 產生 PDF 小書
+                            </button>
+                        </div>
+                    </div>
+
+                </div>
+            `;
+        };
+
+        const generatePrepHTML = () => {
+            const isChecklist = window.state.activeListMode === 'checklist';
+            const toggleHtml = `
+                <div class="flex bg-white/70 backdrop-blur-md p-1.5 rounded-full mb-6 shadow-inner border border-white/60 max-w-[280px] mx-auto relative z-10">
+                    <button onclick="window.switchListMode('checklist')" class="flex-1 py-2.5 rounded-full font-black text-[13px] transition-all flex items-center justify-center gap-1.5 ${isChecklist ? 'bg-white text-[#38BDF8] shadow-sm' : 'text-gray-500 hover:text-gray-700'}"><i data-lucide="backpack" class="w-4 h-4"></i> 行李清單</button>
+                    <button onclick="window.switchListMode('wishlist')" class="flex-1 py-2.5 rounded-full font-black text-[13px] transition-all flex items-center justify-center gap-1.5 ${!isChecklist ? 'bg-gradient-to-r from-[#FF9EBE] to-[#FF82AB] text-white shadow-sm shadow-pink-200' : 'text-gray-500 hover:text-gray-700'}">✨ 許願池</button>
+                </div>
+            `;
+
+            if (isChecklist) {
+                const filteredChecklist = window.state.checklist.filter(item => (item.assignee || 'all') === window.state.activeChecklistTab);
+                const completed = filteredChecklist.filter(i => i.checked).length;
+                const progress = filteredChecklist.length === 0 ? 0 : Math.round((completed / filteredChecklist.length) * 100);
+
+                let tabsHtml = ['all', 'mom', 'peilin', 'chihjung', 'chunyen', 'guest'].map(id => {
+                    const isActive = window.state.activeChecklistTab === id;
+                    const p = userProfiles[id];
+                    const iconHtml = p.img ? `<img src="${p.img}" class="w-3.5 h-3.5 rounded-full object-cover bg-white/80 border border-white/60 shadow-sm p-[1px]">` : `<span class="text-xs">${p.icon}</span>`;
+                    return `<button onclick="window.switchChecklistTab('${id}')" class="flex items-center gap-1.5 px-4 py-2 rounded-full font-black text-[11px] whitespace-nowrap transition-all shadow-sm ${isActive ? `${p.color} border border-white scale-105` : 'bg-white/60 backdrop-blur-sm text-gray-500 border border-transparent'}">${iconHtml} ${p.name}</button>`;
+                }).join('');
+
+                let listHtml = filteredChecklist.length === 0 ? `<div class="text-center py-8 text-gray-400 font-bold text-sm relative z-10">這個分類還沒有提醒項目喔！</div>` : 
+                    filteredChecklist.map(item => `
+                        <div class="flex items-stretch gap-2 mb-3 last:mb-0 animate-fadeIn relative z-10">
+                            <label class="flex-1 flex items-center gap-4 p-4 rounded-[1.5rem] border border-white/60 transition-all cursor-pointer shadow-sm ${item.checked ? 'bg-white/40 opacity-70' : 'bg-white/60 backdrop-blur-sm'}">
+                                <div class="relative shrink-0"><input type="checkbox" class="hidden" ${item.checked ? 'checked' : ''} onchange="window.toggleCheck(${item.id})" />${item.checked ? '<i data-lucide="check-circle" class="w-6 h-6 text-[#38BDF8]"></i>' : '<i data-lucide="circle" class="w-6 h-6 text-[#B9E2FA]"></i>'}</div>
+                                <span class="font-bold text-sm ${item.checked ? 'text-[#5D4A45]/50 line-through' : 'text-[#5D4A45]'}">${escapeHTML(item.text)}</span>
+                            </label>
+                            <button onclick="window.deleteChecklistItem(${item.id})" class="w-12 shrink-0 flex items-center justify-center rounded-[1.5rem] bg-white/60 backdrop-blur-sm text-red-300 hover:text-red-500 shadow-sm transition-colors border border-white/60 active:scale-95"><i data-lucide="trash-2" class="w-5 h-5"></i></button>
+                        </div>
+                    `).join('');
+
+                return `
+                    <div class="px-5 mt-4">
+                        ${toggleHtml}
+                        <div class="glass-card rounded-[2.5rem] p-6 shadow-md animate-fadeIn relative overflow-hidden min-h-[300px]">
+                            <img src="${watermarks.prep}" class="watermark w-56 -bottom-6 -right-6" />
+                            
+                            <div class="flex justify-between items-center mb-4 relative z-10">
+                                <h2 class="font-black text-xl text-[#38BDF8] flex items-center gap-2">行李清單</h2>
+                                <span class="text-[11px] font-black text-[#38BDF8] bg-[#E0F2FE] px-3 py-1 rounded-full shadow-sm border border-blue-100">${progress}%</span>
+                            </div>
+                            <div class="flex gap-2 overflow-x-auto no-scrollbar pb-2 mb-4 -mx-2 px-2 relative z-10">${tabsHtml}</div>
+                            <div class="h-2 w-full bg-blue-50/80 rounded-full overflow-hidden mb-6 shadow-inner relative z-10"><div class="h-full bg-[#38BDF8] rounded-full transition-all duration-500" style="width: ${progress}%"></div></div>
+                            <div class="space-y-0 min-h-[100px] relative z-10">${listHtml}</div>
+                            <div class="flex items-center gap-2 mt-6 pt-4 border-t-2 border-dashed border-[#B9E2FA]/50 relative z-10">
+                                <input type="text" id="new-checklist-item" placeholder="新增 ${userProfiles[window.state.activeChecklistTab].name} 的行李..." onkeydown="if(event.key === 'Enter') window.addChecklistItem()" class="flex-1 bg-white/60 backdrop-blur-sm border border-white/60 shadow-sm rounded-[1.5rem] px-4 py-4 text-sm font-bold text-[#5D4A45] focus:ring-2 focus:ring-[#38BDF8]/50 focus:bg-white/80 outline-none transition-colors" />
+                                <button onclick="window.addChecklistItem()" class="w-14 h-14 shrink-0 flex items-center justify-center bg-[#38BDF8] text-white rounded-[1.5rem] shadow-sm active:scale-95 border border-blue-400"><i data-lucide="plus" class="w-6 h-6"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            } else {
+                const wishes = window.state.wishes || [];
+                const completed = wishes.filter(i => i.checked).length;
+                const progress = wishes.length === 0 ? 0 : Math.round((completed / wishes.length) * 100);
+
+                let listHtml = wishes.length === 0 ? `<div class="text-center py-8 text-pink-400 font-bold text-sm relative z-10">還沒有人許願喔！快把想去的、想吃的加進來！呀哈！</div>` : 
+                    wishes.map(item => {
+                        const p = userProfiles[item.addedBy] || userProfiles['guest'];
+                        let typeIcon = item.type === 'food' ? '🍔' : item.type === 'spot' ? '📍' : '🛍️';
+                        const avatarHtml = p.img ? `<img src="${p.img}" class="w-4 h-4 rounded-full inline object-cover bg-white border border-white/60 shadow-sm p-[1px]">` : `<span class="text-xs">${p.icon}</span>`;
+                        return `
+                            <div class="flex items-stretch gap-2 mb-3 last:mb-0 animate-fadeIn relative z-10">
+                                <div class="flex-1 flex items-center gap-3 p-4 rounded-[1.5rem] border border-white/60 transition-all shadow-sm ${item.checked ? 'bg-white/40 opacity-70' : 'bg-white/60 backdrop-blur-sm'}">
+                                    <div class="w-10 h-10 rounded-full flex items-center justify-center text-xl shrink-0 ${item.checked ? 'bg-gray-100 grayscale' : 'bg-pink-50/90 shadow-inner border border-pink-100'}">${typeIcon}</div>
+                                    <div class="flex-1">
+                                        <span class="font-black text-sm block ${item.checked ? 'text-[#5D4A45]/50 line-through' : 'text-[#5D4A45]'}">${escapeHTML(item.text)}</span>
+                                        <span class="text-[10px] font-bold text-gray-500 mt-0.5 flex items-center gap-1.5">${avatarHtml} ${p.name}</span>
+                                    </div>
+                                    <button onclick="window.toggleWish(${item.id})" class="shrink-0 px-3 py-1.5 rounded-full text-[10px] font-black transition-all active:scale-95 border shadow-sm ${item.checked ? 'bg-gray-100/90 text-gray-400 border-gray-200/50' : 'bg-pink-100/90 text-pink-600 border-pink-200'}">${item.checked ? '已達成' : '實現它！'}</button>
+                                </div>
+                                <button onclick="window.deleteWish(${item.id})" class="w-10 shrink-0 flex items-center justify-center rounded-[1.5rem] bg-white/60 backdrop-blur-sm text-red-300 hover:text-red-500 shadow-sm transition-colors border border-white/60 active:scale-95"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                            </div>
+                        `;
+                    }).join('');
+
+                return `
+                    <div class="px-5 mt-4">
+                        ${toggleHtml}
+                        <div class="glass-card rounded-[2.5rem] p-6 shadow-md animate-fadeIn relative overflow-hidden min-h-[300px]">
+                            <img src="${watermarks.wish}" class="watermark w-56 -bottom-6 -right-6" />
+                            <div class="absolute -right-10 -top-10 w-32 h-32 bg-pink-300/20 rounded-full blur-2xl z-0 pointer-events-none"></div>
+
+                            <div class="flex justify-between items-center mb-6 relative z-10">
+                                <h2 class="font-black text-xl text-[#FF6B9E] flex items-center gap-2">✨ 許願池</h2>
+                                <span class="text-[11px] font-black text-[#FF6B9E] bg-[#FFF0F4] px-3 py-1 rounded-full shadow-sm border border-pink-100">達成率 ${progress}%</span>
+                            </div>
+                            <div class="h-2 w-full bg-pink-50/90 rounded-full overflow-hidden mb-6 shadow-inner relative z-10"><div class="h-full bg-gradient-to-r from-[#FF9EBE] to-[#FF82AB] rounded-full transition-all duration-500" style="width: ${progress}%"></div></div>
+                            <div class="space-y-0 min-h-[100px] relative z-10">${listHtml}</div>
+                            <div class="mt-6 pt-4 border-t-2 border-dashed border-pink-200/50 relative z-10">
+                                <div class="flex gap-2 mb-3">
+                                    <button onclick="window.setWishCategory('food')" class="px-3 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 ${window.state.wishCategory==='food'?'bg-orange-100/90 text-orange-600 border border-orange-200 shadow-sm':'bg-white/70 text-gray-500 border border-white/60 hover:bg-white'}">🍔 想吃</button>
+                                    <button onclick="window.setWishCategory('spot')" class="px-3 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 ${window.state.wishCategory==='spot'?'bg-blue-100/90 text-blue-600 border border-blue-200 shadow-sm':'bg-white/70 text-gray-500 border border-white/60 hover:bg-white'}">📍 想去</button>
+                                    <button onclick="window.setWishCategory('buy')" class="px-3 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 ${window.state.wishCategory==='buy'?'bg-pink-100/90 text-pink-600 border border-pink-200 shadow-sm':'bg-white/70 text-gray-500 border border-white/60 hover:bg-white'}">🛍️ 想買</button>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <input type="text" id="new-wish-item" placeholder="例如：吃飛驒牛、去神社..." onkeydown="if(event.key === 'Enter') window.addWish()" class="flex-1 bg-white/70 backdrop-blur-sm border border-white/60 shadow-sm rounded-[1.5rem] px-4 py-4 text-sm font-bold text-[#5D4A45] focus:ring-2 focus:ring-pink-300 focus:bg-white/80 outline-none transition-colors" />
+                                    <button onclick="window.addWish()" class="w-14 h-14 shrink-0 flex items-center justify-center bg-gradient-to-r from-[#FF9EBE] to-[#FF82AB] text-white rounded-[1.5rem] shadow-sm active:scale-95 border border-pink-400"><i data-lucide="send" class="w-5 h-5"></i></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+        };
+
+        const renderModals = () => {
+            const root = document.getElementById('modal-root');
+            
+            // 📝 避免動畫閃爍的最佳解法：如果 HTML 沒有改變，就絕對不更新 DOM！
+            let html = '';
+
+            // 身分選擇
+            if (window.state.showUserSelect) {
+                let userButtonsHtml = ['peilin', 'mom', 'chihjung', 'chunyen', 'guest'].map(id => {
+                    const p = userProfiles[id];
+                    const iconDisplay = p.img ? `<img src="${p.img}" class="w-full h-full object-cover bg-white">` : `<span class="text-3xl">${p.icon}</span>`;
+                    return `<button onclick="window.selectUser('${id}')" class="w-[90px] flex flex-col items-center justify-center gap-2 p-3 rounded-[1.5rem] bg-white/90 backdrop-blur-md border border-white shadow-sm hover:scale-105 active:scale-95 transition-all"><div class="w-14 h-14 rounded-full flex items-center justify-center ${p.color} overflow-hidden shadow-inner border-[3px] border-white">${iconDisplay}</div><span class="font-black text-[#5D4A45] text-xs">${p.name}</span></button>`;
+                }).join('');
+
+                html += `
+                    <div class="fixed inset-0 z-[200] flex items-center justify-center bg-[#5D4A45]/60 backdrop-blur-md p-5 print:hidden">
+                        <div class="bg-[#FFF4F7] w-full max-w-[360px] rounded-[2.5rem] p-6 shadow-2xl text-center border-[6px] border-white relative overflow-hidden transition-all duration-300">
+                            <div class="absolute -right-10 -bottom-10 w-40 h-40 bg-pink-300/20 rounded-full blur-2xl"></div>
+                            <h2 class="text-xl font-black text-[#FF6B9E] mb-2 relative z-10">請問你是哪一位？呀哈！</h2>
+                            <p class="text-[11px] font-bold text-[#5D4A45]/60 mb-5 relative z-10">選擇專屬身分，解鎖連線協作功能！</p>
+                            <div class="flex flex-wrap justify-center gap-3 relative z-10">${userButtonsHtml}</div>
+                        </div>
+                    </div>
+                `;
+            }
+            
+            // 行程 Modal
+            if (window.state.modalConfig.isOpen) {
+                const types = [
+                    { id: 'spot', label: '景點', icon: '<i data-lucide="map-pin" class="w-4 h-4"></i>', color: 'text-[#F472B6]', bg: 'bg-[#FCE7F3]' },
+                    { id: 'food', label: '美食', icon: CustomIcons.Utensils, color: 'text-[#FB923C]', bg: 'bg-[#FFEDD5]' },
+                    { id: 'hotel', label: '住宿', icon: '<i data-lucide="bed" class="w-4 h-4"></i>', color: 'text-[#FBBF24]', bg: 'bg-[#FEF3C7]' },
+                    { id: 'transport', label: '交通', icon: '<i data-lucide="car" class="w-4 h-4"></i>', color: 'text-[#9CA3AF]', bg: 'bg-[#F3F4F6]' },
+                    { id: 'flight', label: '航班', icon: '<i data-lucide="plane" class="w-4 h-4"></i>', color: 'text-[#93C5FD]', bg: 'bg-[#DBEAFE]' }
+                ];
+                let typeButtonsHtml = types.map(t => `<button type="button" onclick="window.updateFormType('${t.id}')" class="flex-1 flex flex-col items-center gap-1 py-2 px-1 rounded-xl font-black text-[10px] transition-all ${window.state.formData.type === t.id ? `${t.bg} ${t.color} shadow-sm` : 'text-gray-400 hover:bg-gray-50'}">${t.icon}${t.label}</button>`).join('');
+
+                html += `
+                    <div class="fixed inset-0 z-[100] flex items-center justify-center bg-[#5D4A45]/40 backdrop-blur-sm p-4 print:hidden">
+                        <div class="bg-[#FFF4F7] w-full max-w-[400px] flex flex-col rounded-[2rem] shadow-2xl max-h-[85vh] border-4 border-white animate-pop overflow-hidden">
+                            <div class="flex justify-between items-center px-6 py-5 border-b border-pink-100 bg-[#FFF4F7] shrink-0">
+                                <h3 class="text-lg font-black text-[#5D4A45] flex items-center gap-2"><i data-lucide="sparkles" class="w-5 h-5 text-[#FF82AB]"></i> ${window.state.modalConfig.isEdit ? '編輯行程' : '新增夢幻行程'}</h3>
+                                <button onclick="window.closeModal()" class="p-1.5 bg-white rounded-full shadow-sm text-gray-400 active:scale-95"><i data-lucide="x" class="w-5 h-5"></i></button>
+                            </div>
+                            <div class="px-6 py-5 overflow-y-auto space-y-5 bg-[#FFF4F7]">
+                                <div class="flex gap-2 bg-white/80 p-1.5 rounded-2xl shadow-inner overflow-x-auto no-scrollbar border border-white">${typeButtonsHtml}</div>
+                                <div><label class="text-[11px] font-bold text-[#5D4A45]/60 mb-1 block">時間或時段</label><input type="text" value="${escapeHTML(window.state.formData.time) || ''}" oninput="window.updateFormData('time', this.value)" placeholder="輸入時間" class="w-full bg-white border border-white shadow-sm rounded-xl px-3 py-2.5 text-base font-bold text-[#5D4A45] focus:ring-2 focus:ring-[#FFD1DC] outline-none" /></div>
+                                <div><label class="text-[11px] font-bold text-[#5D4A45]/60 mb-1 block">地點 / 標題 (必填)</label><input type="text" value="${escapeHTML(window.state.formData.location) || ''}" oninput="window.updateFormData('location', this.value)" placeholder="要去哪裡玩呀哈？" class="w-full bg-white border border-white shadow-sm rounded-xl px-3 py-2.5 text-base font-bold text-[#5D4A45] focus:ring-2 focus:ring-[#FFD1DC] outline-none" /></div>
+                                <div><label class="text-[11px] font-bold text-[#5D4A45]/60 mb-1 block">備註說明</label><textarea rows="2" oninput="window.updateFormData('notes', this.value)" placeholder="記下想做的事..." class="w-full bg-white border border-white shadow-sm rounded-xl px-3 py-2.5 text-base font-bold text-[#5D4A45] focus:ring-2 focus:ring-[#FFD1DC] outline-none resize-none">${escapeHTML(window.state.formData.notes) || ''}</textarea></div>
+                                <div><label class="text-[11px] font-bold text-[#5D4A45]/60 mb-1 block">票卷 / 細節資訊</label><input type="text" value="${escapeHTML(window.state.formData.detail) || ''}" oninput="window.updateFormData('detail', this.value)" placeholder="例: 樂桃 MM722" class="w-full bg-white border border-white shadow-sm rounded-xl px-3 py-2.5 text-base font-bold text-[#5D4A45] focus:ring-2 focus:ring-[#FFD1DC] outline-none" /></div>
+                                <button onclick="window.saveItinerary()" class="w-full bg-gradient-to-r from-[#FF9EBE] to-[#FF82AB] text-white font-black text-lg py-3.5 rounded-2xl shadow-md active:scale-95 flex items-center justify-center gap-2"><i data-lucide="save" class="w-5 h-5"></i>儲存行程</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+
+            // 記帳 Modal
+            if (window.state.expenseModal.isOpen) {
+                const isJPY = window.state.expenseModal.currency !== 'TWD';
+                html += `
+                    <div class="fixed inset-0 z-[100] flex items-center justify-center bg-[#5D4A45]/40 backdrop-blur-sm p-4 print:hidden">
+                        <div class="bg-gradient-to-br from-purple-50 to-indigo-50 w-full max-w-[400px] flex flex-col rounded-[2rem] shadow-2xl max-h-[85vh] border-4 border-white animate-pop overflow-hidden">
+                            <div class="flex justify-between items-center px-6 py-5 border-b border-purple-100/50 shrink-0">
+                                <h3 class="text-lg font-black text-purple-600 flex items-center gap-2"><i data-lucide="book-lock" class="w-5 h-5"></i> 記一筆私房錢</h3>
+                                <button onclick="window.closeExpenseModal()" class="p-1.5 bg-white rounded-full shadow-sm text-gray-400 active:scale-95"><i data-lucide="x" class="w-5 h-5"></i></button>
+                            </div>
+                            <div class="px-6 py-5 overflow-y-auto space-y-5">
+                                <div><label class="text-[11px] font-bold text-purple-600/60 mb-1 block">買了什麼好東西？</label><input type="text" value="${escapeHTML(window.state.expenseModal.description)}" oninput="window.updateExpenseForm('description', this.value)" placeholder="例如：藥妝、紀念品" class="w-full bg-white border border-white shadow-sm rounded-xl px-4 py-3 text-base font-bold text-[#5D4A45] focus:ring-2 focus:ring-purple-300 outline-none" /></div>
+                                
+                                <div>
+                                    <label class="text-[11px] font-bold text-purple-600/60 mb-1 block">這筆是刷什麼幣值？</label>
+                                    <div class="flex bg-white/50 backdrop-blur-sm p-1 rounded-[1rem] mb-3 shadow-inner border border-purple-100/50">
+                                        <button onclick="window.updateExpenseForm('currency', 'JPY')" class="flex-1 py-2 text-xs font-black rounded-xl transition-all ${isJPY ? 'bg-white shadow-sm text-purple-500' : 'text-gray-400 hover:text-purple-400'}">日幣 (JPY)</button>
+                                        <button onclick="window.updateExpenseForm('currency', 'TWD')" class="flex-1 py-2 text-xs font-black rounded-xl transition-all ${!isJPY ? 'bg-white shadow-sm text-purple-500' : 'text-gray-400 hover:text-purple-400'}">台幣 (TWD)</button>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label class="text-[11px] font-bold text-purple-600/60 mb-1 block">花了多少錢？</label>
+                                    <div class="relative"><span class="absolute left-4 top-1/2 -translate-y-1/2 font-black text-purple-500 text-lg">${isJPY ? '¥' : 'NT$'}</span><input type="number" value="${window.state.expenseModal.amount}" oninput="window.updateExpenseForm('amount', this.value)" placeholder="0" class="w-full bg-white border border-white shadow-sm rounded-xl py-3 pl-[3.5rem] pr-4 text-xl font-black text-purple-600 focus:ring-2 focus:ring-purple-300 outline-none" /></div>
+                                </div>
+                                <div class="bg-white/50 border border-purple-100 rounded-xl p-3 text-center"><span class="text-[10px] font-bold text-purple-500">這筆帳只有選了「${userProfiles[window.state.currentUser || 'peilin'].name}」才看得到🤫</span></div>
+                                <button onclick="window.saveExpense()" class="w-full mt-2 bg-gradient-to-r from-purple-400 to-indigo-500 text-white font-black text-lg py-3.5 rounded-2xl shadow-[0_4px_15px_rgba(139,92,246,0.3)] active:scale-95 flex items-center justify-center gap-2 border border-purple-400"><i data-lucide="check" class="w-5 h-5"></i>偷偷記下來</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+
+            if (window.state.deleteConfirm.isOpen) {
+                html += `
+                    <div class="fixed inset-0 z-[110] flex items-center justify-center bg-[#5D4A45]/40 backdrop-blur-sm px-5 print:hidden">
+                        <div class="bg-white w-full max-w-[300px] rounded-[2rem] p-6 shadow-2xl transform animate-pop text-center border-4 border-[#FFF0F4]">
+                            <div class="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-4 border-2 border-red-100"><i data-lucide="alert-triangle" class="w-8 h-8 text-red-400"></i></div>
+                            <h3 class="text-xl font-black text-[#5D4A45] mb-2">確定要刪除嗎？</h3>
+                            <p class="text-sm font-bold text-[#5D4A45]/60 mb-6">即將刪除 <span class="text-[#FF6B9E] px-1">${escapeHTML(window.state.deleteConfirm.location)}</span>，刪除後無法復原喔！呀哈！</p>
+                            <div class="flex gap-3">
+                                <button onclick="window.closeDeleteModal()" class="flex-1 py-3 rounded-xl font-black text-[#5D4A45] bg-[#F1F5F9] active:scale-95">取消</button>
+                                <button onclick="window.executeDelete()" class="flex-1 py-3 rounded-xl font-black text-white bg-red-400 shadow-md active:scale-95">確定刪除</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+
+            // 💡 若內容完全相同，則不重新渲染，徹底消除閃爍感！
+            if (root.innerHTML !== html) {
+                root.innerHTML = html;
+            }
+        };
+
+        // ================= 全域事件 =================
+        
+        // ✨ 小書匯出邏輯 ✨
+        window.exportTravelBooklet = () => {
+            window.showToast('正在產生小書...請在列印對話框中選擇「儲存為 PDF」！呀哈！');
+            let html = `<div class="p-8 font-sans text-gray-800">`;
+
+            html += `
+                <div class="text-center py-40 border-b-2 border-pink-200 mb-8 page-break relative">
+                    <h1 class="text-5xl font-black text-pink-500 mb-6">🍡 中部 · 北陸之旅</h1>
+                    <h2 class="text-2xl font-bold text-gray-600 mb-4">2026.05 Journey</h2>
+                    <p class="text-lg text-gray-500 font-bold mb-12">我們的專屬回憶錄</p>
+                    <div class="flex justify-center gap-4">
+                        ${['peilin', 'mom', 'chunyen', 'chihjung'].map(u => `<img src="${userProfiles[u].img}" class="w-16 h-16 rounded-full object-cover border-4 border-pink-100 shadow-sm">`).join('')}
+                    </div>
+                </div>
+            `;
+
+            html += `<h2 class="text-3xl font-black text-pink-500 mb-6 border-l-8 border-pink-400 pl-4">📍 夢幻行程</h2>`;
+            days.forEach(day => {
+                const items = window.state.itinerary[day.id] || [];
+                if (items.length > 0) {
+                    html += `
+                        <div class="mb-8 page-break-inside-avoid">
+                            <h3 class="text-xl font-black bg-pink-50 p-3 rounded-xl mb-4 text-pink-600 border border-pink-100 shadow-sm">DAY ${day.id.replace('day','')} - ${day.date} ${day.name}</h3>
+                            <div class="pl-4 border-l-4 border-pink-200 space-y-5">`;
+                    items.forEach(item => {
+                        let typeIcon = item.type === 'flight' ? '✈️' : item.type === 'hotel' ? '🏨' : item.type === 'food' ? '🍱' : '📍';
+                        html += `
+                            <div class="bg-gray-50 p-4 rounded-xl border border-gray-100">
+                                <div class="font-black text-gray-800 text-lg mb-1 flex items-center gap-2"><span class="text-xl">${typeIcon}</span> ${item.time} | ${escapeHTML(item.location)}</div>
+                                ${item.detail ? `<div class="text-sm text-blue-500 font-bold mb-1 ml-8">🎟️ ${escapeHTML(item.detail)}</div>` : ''}
+                                ${item.notes ? `<div class="text-sm text-gray-600 font-bold ml-8">📝 ${escapeHTML(item.notes)}</div>` : ''}
+                            </div>
+                        `;
+                    });
+                    html += `</div></div>`;
+                }
+            });
+            html += `<div class="page-break"></div>`;
+
+            if (window.state.wishes && window.state.wishes.length > 0) {
+                html += `<h2 class="text-3xl font-black text-blue-400 mb-6 border-l-8 border-blue-300 pl-4 mt-8">✨ 我們的許願池</h2><div class="grid grid-cols-2 gap-4 mb-8">`;
+                window.state.wishes.forEach(w => {
+                    const p = userProfiles[w.addedBy] || userProfiles['guest'];
+                    let icon = w.type === 'food' ? '🍔' : w.type === 'spot' ? '📍' : '🛍️';
+                    html += `
+                        <div class="bg-blue-50 p-3 rounded-xl border ${w.checked ? 'border-gray-200 bg-gray-50 opacity-60' : 'border-blue-100'} flex items-center gap-2">
+                            <span class="text-2xl">${icon}</span>
+                            <div class="flex-1"><p class="font-bold text-gray-800 ${w.checked ? 'line-through' : ''}">${escapeHTML(w.text)}</p><p class="text-[10px] text-gray-500 font-bold">${p.name} 許願</p></div>
+                            ${w.checked ? '<span class="text-xs bg-green-100 text-green-600 px-2 py-1 rounded font-bold">已達成</span>' : ''}
+                        </div>
+                    `;
+                });
+                html += `</div><div class="page-break"></div>`;
+            }
+
+            html += `<h2 class="text-3xl font-black text-purple-500 mb-6 border-l-8 border-purple-400 pl-4 mt-8">📸 我們的回憶</h2>`;
+            if (window.state.memories.length > 0) {
+                html += `<div class="grid grid-cols-2 gap-6 mb-8">`;
+                window.state.memories.forEach(mem => {
+                    const p = userProfiles[mem.addedBy] || userProfiles['guest'];
+                    html += `
+                        <div class="p-3 bg-white border border-gray-200 rounded-xl shadow-sm page-break-inside-avoid">
+                            <img src="${mem.image}" class="w-full aspect-square object-cover mb-3 rounded-lg border border-gray-100" />
+                            <p class="text-sm font-black text-center text-gray-800 mb-1">${escapeHTML(mem.caption)}</p>
+                            <p class="text-xs text-gray-400 text-center font-bold">${mem.date} · ${p.name}</p>
+                        </div>
+                    `;
+                });
+                html += `</div>`;
+            } else { html += `<p class="text-gray-400 font-bold text-center py-8">期待用照片填滿這個區塊！</p>`; }
+
+            if (window.state.diaries.length > 0) {
+                 html += `<h2 class="text-3xl font-black text-orange-400 mb-6 border-l-8 border-orange-300 pl-4 mt-8">📖 交換日記</h2><div class="space-y-4 mb-8">`;
+                 window.state.diaries.slice().reverse().forEach(d => {
+                     const p = userProfiles[d.owner] || userProfiles['guest'];
+                     html += `
+                        <div class="bg-orange-50 p-5 rounded-2xl border border-orange-100 page-break-inside-avoid">
+                            <div class="flex justify-between items-center mb-3">
+                                <div class="flex items-center gap-2">
+                                    ${p.img ? `<img src="${p.img}" class="w-8 h-8 rounded-full object-cover border border-white">` : `<span class="text-xl">${p.icon}</span>`}
+                                    <span class="font-black text-gray-800">${p.name}</span><span class="text-2xl">${d.mood}</span>
+                                </div>
+                                <span class="text-xs text-gray-500 font-bold">${d.date}</span>
+                            </div>
+                            <p class="text-gray-700 font-bold text-lg leading-relaxed">${escapeHTML(d.text)}</p>
+                        </div>
+                     `;
+                 });
+                 html += `</div>`;
+            }
+
+            html += `</div>`;
+            const printContainer = document.getElementById('print-container');
+            printContainer.innerHTML = html;
+            setTimeout(() => { window.print(); }, 800);
+        };
+
+        window.switchMemoryMode = (mode) => { window.state.activeMemoryMode = mode; window.triggerRender(); };
+        window.setDiaryMood = (mood) => { window.state.diaryMood = mood; window.triggerRender(); };
+        window.addDiary = () => {
+            const input = document.getElementById('new-diary-input');
+            const text = input.value.trim();
+            if (!text) { window.showToast('要打些字才能寫日記喔！呀哈！'); return; }
+            window.state.diaries.push({ id: Date.now(), text: text, mood: window.state.diaryMood, date: new Date().toLocaleString('zh-TW', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), owner: window.state.currentUser || 'peilin' });
+            window.saveToCloud();
+        };
+        window.deleteDiary = (id) => { if(confirm('確定要刪除這篇日記嗎？')) { window.state.diaries = window.state.diaries.filter(d => d.id !== id); window.saveToCloud(); } };
+        
+        window.switchListMode = (mode) => { window.state.activeListMode = mode; window.triggerRender(); };
+        window.setWishCategory = (cat) => { window.state.wishCategory = cat; window.triggerRender(); };
+        window.addWish = () => {
+            const input = document.getElementById('new-wish-item');
+            const text = input.value.trim();
+            if (!text) return; 
+            window.state.wishes.push({ id: Date.now(), text: text, type: window.state.wishCategory, checked: false, addedBy: window.state.currentUser || 'guest' });
+            window.saveToCloud(); 
+        };
+        window.toggleWish = (id) => { window.state.wishes = window.state.wishes.map(i => i.id === id ? { ...i, checked: !i.checked } : i); window.saveToCloud(); };
+        window.deleteWish = (id) => { if(confirm('要把這個願望刪除嗎？')) { window.state.wishes = window.state.wishes.filter(item => item.id !== id); window.saveToCloud(); } };
+        
+        window.openExpenseModal = () => { window.state.expenseModal = { isOpen: true, description: '', amount: '', currency: 'JPY' }; window.triggerRender(); };
+        window.closeExpenseModal = () => { window.state.expenseModal.isOpen = false; window.triggerRender(); };
+        window.updateExpenseForm = (f, v) => { window.state.expenseModal[f] = v; if(f==='currency') window.triggerRender(); };
+        window.saveExpense = () => {
+            if (!window.state.expenseModal.description.trim() || !window.state.expenseModal.amount) { window.showToast('請輸入花費項目和金額喔！呀哈！'); return; }
+            window.state.expenses.push({ 
+                id: Date.now(), date: new Date().toLocaleDateString('zh-TW', { month: 'short', day: 'numeric' }), 
+                description: window.state.expenseModal.description.trim(), amount: parseFloat(window.state.expenseModal.amount), 
+                currency: window.state.expenseModal.currency || 'JPY', owner: window.state.currentUser 
+            });
+            window.state.expenseModal.isOpen = false; window.saveToCloud();
+        };
+        window.deleteExpense = (id) => { if(confirm('確定要刪除這筆花費嗎？')) { window.state.expenses = window.state.expenses.filter(e => e.id !== id); window.saveToCloud(); } };
+        
+        window.showUserSelectModal = () => { window.state.showUserSelect = true; window.triggerRender(); };
+        window.selectUser = (userId) => { localStorage.setItem('chiikawa-user', userId); window.state.currentUser = userId; window.state.showUserSelect = false; window.state.activeChecklistTab = userId === 'guest' ? 'all' : userId; window.triggerRender(); };
+        window.switchChecklistTab = (tabId) => { window.state.activeChecklistTab = tabId; window.triggerRender(); };
+        
+        window.triggerPhotoUpload = () => { document.getElementById('photo-upload').click(); };
+        window.handlePhotoUpload = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    let w = img.width, h = img.height;
+                    if (w > h) { if (w > 400) { h *= 400 / w; w = 400; } } else { if (h > 400) { w *= 400 / h; h = 400; } }
+                    canvas.width = w; canvas.height = h;
+                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                    const base64 = canvas.toDataURL('image/jpeg', 0.6);
+                    setTimeout(() => {
+                        const caption = prompt('為這張相片寫下一句回憶吧！呀哈！');
+                        if (caption !== null) { window.state.memories.unshift({ id: Date.now(), image: base64, caption: caption || '美好的一天', date: new Date().toLocaleDateString('zh-TW', { month: 'short', day: 'numeric' }), addedBy: window.state.currentUser }); window.saveToCloud(); }
+                    }, 100);
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file); e.target.value = '';
+        };
+        window.deleteMemory = (id) => { if(confirm('確定要刪除這張照片嗎？')) { window.state.memories = window.state.memories.filter(m => m.id !== id); window.saveToCloud(); } };
+        
+        window.drawFortune = () => {
+            if (window.state.isFortuneDrawing) return;
+            window.state.isFortuneDrawing = true; window.triggerRender();
+            const f = ["🌟 大吉！今天扭蛋一發入魂！", "🍱 中吉！會吃到超美味隱藏美食！", "🛍️ 小吉！買到最後一個限量伴手禮！", "📸 吉！今天天氣超好怎麼拍都好看！", "♨️ 大吉！泡溫泉通體舒暢疲勞全消！", "💰 吉！匯率剛好很划算感覺賺到了！"];
+            setTimeout(() => { window.state.fortuneResult = f[Math.floor(Math.random() * f.length)]; window.state.isFortuneDrawing = false; window.triggerRender(); }, 1200); 
+        };
+        
+        window.switchTab = (tabId) => { window.state.activeTab = tabId; window.scrollTo({top: 0, behavior: 'smooth'}); window.triggerRender(); };
+        window.switchDay = (dayId) => { window.state.activeDay = dayId; window.state.activeAI = null; window.state.copyItinerarySuccess = false; window.scrollTo({top: 0, behavior: 'smooth'}); window.triggerRender(); };
+        window.toggleAI = (idx) => { window.state.activeAI = window.state.activeAI === idx ? null : idx; window.triggerRender(); };
+        window.openGoogleMapsRoute = () => { const i = window.state.itinerary[window.state.activeDay] || []; if(i.length) window.open(`https://www.google.com/maps/dir/${i.map(item => encodeURIComponent(item.location)).join('/')}`, '_blank'); };
+        window.openGoogleMaps = (dayId, idx) => { window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(window.state.itinerary[dayId][idx].location)}`, '_blank', 'noopener,noreferrer'); };
+        window.copyTodayItinerary = () => {
+            const dayInfo = days.find(d => d.id === window.state.activeDay);
+            const items = window.state.itinerary[window.state.activeDay] || [];
+            if(!items.length) return;
+            let text = `📅 2026.${dayInfo.date} (${dayInfo.name}之旅)\n\n`;
+            items.forEach(i => { text += `📍 ${i.time} | ${i.location}\n` + (i.detail?`   🎟️ ${i.detail}\n`:'') + (i.notes?`   📝 ${i.notes}\n`:'') + `\n`; });
+            if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text);
+            else { const t = document.createElement("textarea"); t.value = text; t.style.position="fixed"; t.style.left="-999999px"; document.body.appendChild(t); t.focus(); t.select(); try { document.execCommand('copy'); } catch (err) {} t.remove(); }
+            window.state.copyItinerarySuccess = true; window.triggerRender(); setTimeout(() => { window.state.copyItinerarySuccess = false; window.triggerRender(); }, 3000);
+        };
+        window.playGacha = () => {
+            if (window.state.gachaAnimating) return;
+            window.state.gachaAnimating = true; window.triggerRender();
+            const opts = ['拉麵 🍜', '燒肉 🥩', '迴轉壽司 🍣', '居酒屋 🍢', '便利商店大餐 🍙', '漢堡排 🍛', '豬排飯 🍱', '烏龍麵 🍲', '文字燒 🥘', '速食漢堡 🍔', '海鮮丼 🐟'];
+            let ticks = 0;
+            const int = setInterval(() => {
+                window.state.gachaResult = opts[Math.floor(Math.random() * opts.length)]; window.triggerRender(); ticks++;
+                if(ticks > 15) { clearInterval(int); window.state.gachaAnimating = false; window.state.gachaResult = `🐰 兔兔說：吃【${window.state.gachaResult}】！烏拉！！`; window.triggerRender(); }
+            }, 100);
+        };
+        window.toggleCheck = (id) => { window.state.checklist = window.state.checklist.map(i => i.id === id ? { ...i, checked: !i.checked } : i); window.saveToCloud(); };
+        window.addChecklistItem = () => {
+            const input = document.getElementById('new-checklist-item');
+            if (!input.value.trim()) return; 
+            window.state.checklist.push({ id: Date.now(), text: input.value.trim(), checked: false, assignee: window.state.activeChecklistTab });
+            input.value = ''; window.saveToCloud(); 
+        };
+        window.deleteChecklistItem = (id) => { window.state.checklist = window.state.checklist.filter(i => i.id !== id); window.saveToCloud(); };
+        window.toggleRateEdit = (isEditing) => { window.state.isEditingRate = isEditing; window.triggerRender(); };
+        window.updateRateValue = (val) => { window.state.exchangeRate = parseFloat(val) || 0.215; window.state.isEditingRate = false; window.saveToCloud(); };
+        window.updateJpy = (val) => { window.state.jpyInput = val; window.triggerRender(); };
+        window.handleJpyInput = (val) => { window.state.jpyInput = val; const el = document.getElementById('twd-result-text'); if(el) el.innerText = `NT$ ${Math.round(val * window.state.exchangeRate).toLocaleString()}`; };
+        window.copyToClipboard = () => {
+            const twd = Math.round(window.state.jpyInput * window.state.exchangeRate).toString();
+            if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(twd);
+            else { const t = document.createElement("textarea"); t.value = twd; t.style.position="fixed"; t.style.left="-999999px"; document.body.appendChild(t); t.focus(); t.select(); try { document.execCommand('copy'); } catch (err) {} t.remove(); }
+            window.state.copied = true; window.triggerRender(); setTimeout(() => { window.state.copied = false; window.triggerRender(); }, 2000);
+        };
+        window.openAddModal = () => { window.state.formData = { type: 'spot', time: '10:00-12:00', location: '', notes: '', detail: '', highlights: '' }; window.state.modalConfig = { isOpen: true, isEdit: false, dayId: window.state.activeDay, index: null }; window.triggerRender(); };
+        window.openEditModal = (dayId, idx) => { window.state.formData = { ...window.state.itinerary[dayId][idx] }; window.state.modalConfig = { isOpen: true, isEdit: true, dayId: dayId, index: idx }; window.triggerRender(); };
+        window.closeModal = () => { window.state.modalConfig.isOpen = false; window.triggerRender(); };
+        window.updateFormType = (type) => { window.state.formData.type = type; window.triggerRender(); };
+        window.updateFormData = (key, value) => { window.state.formData[key] = value; };
+        window.saveItinerary = () => {
+            if (!window.state.formData.location.trim()) { window.showToast('請輸入地點！呀哈！'); return; }
+            window.state.formData.addedBy = window.state.currentUser || 'peilin';
+            const dayList = [...(window.state.itinerary[window.state.modalConfig.dayId] || [])];
+            if (window.state.modalConfig.isEdit) dayList[window.state.modalConfig.index] = window.state.formData; else dayList.push(window.state.formData);
+            dayList.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+            window.state.itinerary[window.state.modalConfig.dayId] = dayList;
+            window.state.modalConfig.isOpen = false; window.saveToCloud(); 
+        };
+        window.confirmDelete = (dayId, idx) => { window.state.deleteConfirm = { isOpen: true, dayId: dayId, index: idx, location: window.state.itinerary[dayId][idx].location }; window.triggerRender(); };
+        window.closeDeleteModal = () => { window.state.deleteConfirm.isOpen = false; window.triggerRender(); };
+        window.executeDelete = () => {
+            const dayList = [...(window.state.itinerary[window.state.deleteConfirm.dayId] || [])];
+            dayList.splice(window.state.deleteConfirm.index, 1);
+            window.state.itinerary[window.state.deleteConfirm.dayId] = dayList;
+            window.state.deleteConfirm = { isOpen: false, dayId: '', index: null, location: '' }; window.state.activeAI = null; window.saveToCloud(); 
+        };
+
+        // 💡 確保網頁一載入，完全不依賴 Firebase 網路速度，就瞬間顯示畫面！
+        window.renderDOM();
+
+    </script>
+</body>
+</html>
